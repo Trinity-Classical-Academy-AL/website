@@ -8,9 +8,9 @@ import { likePattern } from './csv.ts';
 import { hashPassword, verifyPassword } from './passwords.ts';
 import { notifyStaff, portalOrigin, sendEmail } from './email.ts';
 import { createInquiry } from './inquiries.ts';
-import { mirrorPrimary, signInGoogleAccount, touchSignIn } from './accounts.ts';
+import { mirrorPrimary, routeEmail, signInGoogleAccount, touchSignIn } from './accounts.ts';
 import { safeNext } from './safe-next.ts';
-import { saveAccountRsvp } from './guest-rsvps.ts';
+import { writeAccountRsvp } from './guest-rsvps.ts';
 
 export type TourDateRow = {
 	date: string;
@@ -950,12 +950,27 @@ export async function saveEvent(input: { id?: string; title: string; description
 
 export async function deleteEvent(id: string): Promise<void> {
 	await dbReady();
-	const guests = await db()`select f.email, e.title from rsvps r join families f on f.id = r.family_id join events e on e.id = r.event_id where r.event_id = ${id}`;
+	// Only an event that hasn't ended is "cancelled"; deleting a past one tells nobody.
+	const families = await db()`select f.id, f.email, e.title from rsvps r join families f on f.id = r.family_id join events e on e.id = r.event_id
+		where r.event_id = ${id} and coalesce(e.ends_at, e.starts_at + interval '3 hours') > now()`;
+	const guests = await db()`select g.email, e.title from event_guest_rsvps g join events e on e.id = g.event_id
+		where g.event_id = ${id} and coalesce(e.ends_at, e.starts_at + interval '3 hours') > now()`;
 	const rows = await db()`delete from events where id = ${id} returning title`;
-	for (const guest of guests) {
-		await sendTemplate('event.cancelled', String(guest.email), { event: String(guest.title) });
+	if (!rows[0]) return;
+	const sent = new Set<string>();
+	for (const family of families) {
+		const to = await routeEmail(String(family.id), 'tours', String(family.email));
+		if (sent.has(to.toLowerCase())) continue;
+		sent.add(to.toLowerCase());
+		await sendTemplate('event.cancelled', to, { event: String(family.title) });
 	}
-	if (rows[0]) await logActivity('event', `Deleted event “${rows[0].title}”`);
+	for (const guest of guests) {
+		const to = String(guest.email).trim();
+		if (!to || sent.has(to.toLowerCase())) continue;
+		sent.add(to.toLowerCase());
+		await sendTemplate('event.cancelled', to, { event: String(guest.title) });
+	}
+	await logActivity('event', `Deleted event “${rows[0].title}”`);
 }
 
 export async function listRsvps(query: string): Promise<RsvpRow[]> {
@@ -992,11 +1007,17 @@ export async function listRsvps(query: string): Promise<RsvpRow[]> {
 
 export async function setRsvp(input: { eventId: string; familyId: string; familyName: string; email: string; eventTitle: string; headCount: number }): Promise<Result> {
 	// Omitting note preserves any note entered on the public RSVP page.
-	const result = await saveAccountRsvp(input);
+	const result = await writeAccountRsvp(input);
 	if (!result.ok) return result;
-	await logActivity('rsvp', `${input.familyName} RSVPed ${input.headCount} for ${input.eventTitle}`);
-	await sendTemplate('event.rsvp', input.email, { name: input.familyName, people: input.headCount, event: input.eventTitle, link: `${portalOrigin()}/events` });
-	await notifyStaff('New RSVP', `${input.familyName} (${input.email}) RSVPed ${input.headCount} for ${input.eventTitle}.`);
+	// Email on the change, not on the save: a new RSVP confirms; a new head count only tells staff.
+	if (result.previous === null) {
+		await logActivity('rsvp', `${input.familyName} RSVPed ${input.headCount} for ${input.eventTitle}`);
+		await sendTemplate('event.rsvp', await routeEmail(input.familyId, 'tours', input.email), { name: input.familyName, people: input.headCount, event: input.eventTitle, link: `${portalOrigin()}/events` });
+		await notifyStaff('New RSVP', `${input.familyName} (${input.email}) RSVPed ${input.headCount} for ${input.eventTitle}.`);
+	} else if (result.previous !== input.headCount) {
+		await logActivity('rsvp', `${input.familyName} changed their RSVP for ${input.eventTitle} from ${result.previous} to ${input.headCount}`);
+		await notifyStaff('RSVP changed', `${input.familyName} (${input.email}) changed their RSVP for ${input.eventTitle} from ${result.previous} to ${input.headCount}.`);
+	}
 	return { ok: true };
 }
 

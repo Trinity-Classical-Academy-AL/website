@@ -184,9 +184,10 @@ dbtest('public API returns the rule summary and only the next three open publish
 		await db()`update tour_slots set published = true where id = any(${oldSlots.map(s => s.id)}::uuid[])`;
 		await db()`update schedule_series set published = true where id = any(${oldRules.map(s => s.id)}::uuid[])`;
 	});
-	const rule = await f.rule({ start: '08:10', end: '09:00' });
-	await f.rule({ start: '08:11', end: '09:01', weekdays: [5] });
-	await f.rule({ start: '08:12', end: '09:02', weekdays: [1], published: false });
+	// Not 8:10: the seeded Wed/Thu 8:10 schedule (from 2026-12-02) would own those dates.
+	const rule = await f.rule({ start: '08:20', end: '09:10' });
+	await f.rule({ start: '08:21', end: '09:11', weekdays: [5] });
+	await f.rule({ start: '08:22', end: '09:12', weekdays: [1], published: false });
 	const [full] = await occurrences(rule.id); assert.ok((await f.book(full.id)).ok);
 	await f.slot({ date: addDays(today, -1) });
 	const oneOff = await f.slot({ date: today });
@@ -194,7 +195,7 @@ dbtest('public API returns the rule summary and only the next three open publish
 	const response = await handleAdmissionsRequest(new Request('http://localhost/api/tour-slots'));
 	assert.equal(response.status, 200);
 	const body = await response.json();
-	assert.deepEqual(body.summary, { when: 'Wednesdays & Thursdays & Fridays', time: '8:10 to 9:00 AM', note: TOUR_NOTE });
+	assert.deepEqual(body.summary, { when: 'Wednesdays & Thursdays & Fridays', time: '8:20 to 9:10 AM', note: TOUR_NOTE });
 	assert.equal(body.slots.length, 3); assert.ok(body.slots.every(s => s.open && s.type && s.when));
 	assert.equal(body.slots[0].when, (await listTourSlotSummary()).find(s => s.id === oneOff.id).when);
 	assert.ok(!body.slots.some(s => s.when === full.when));

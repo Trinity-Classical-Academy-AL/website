@@ -1,9 +1,9 @@
 import type { Sql } from '../db.ts';
 
-export type CancelledHold = { family_id: string; family_name: string; email: string; slot_date: string; start_time: string; end_time: string };
-type CancelledReservation = Omit<CancelledHold, 'slot_date' | 'start_time' | 'end_time'> & {
+export type CancelledHold = { family_id: string; family_name: string; email: string; slot_date: string; start_time: string; end_time: string; slot_type?: string };
+type CancelledReservation = Omit<CancelledHold, 'slot_date' | 'start_time' | 'end_time' | 'slot_type'> & {
 	id: string; kind: string; other_time: string; slot_id: string | null;
-	slot_date: string | null; start_time: string | null; end_time: string | null;
+	slot_date: string | null; start_time: string | null; end_time: string | null; slot_type: string | null;
 };
 type Cancellation = { slotIds: string[] } | { id: string; familyId?: string; kind?: 'other' };
 
@@ -17,7 +17,7 @@ export async function cancelHolds(sql: Sql, target: Cancellation): Promise<Cance
 	const rows = await sql`with cancelled as (
 		update tour_holds set status = 'cancelled' where ${filter} and status <> 'cancelled'
 		returning id, family_id, family_name, email, kind, other_time, slot_id
-	) select h.*, s.slot_date::text, s.start_time, s.end_time
+	) select h.*, s.slot_date::text, s.start_time, s.end_time, s.slot_type
 		from cancelled h left join tour_slots s on s.id = h.slot_id`;
 	return rows as unknown as CancelledReservation[];
 }

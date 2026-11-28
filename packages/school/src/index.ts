@@ -124,12 +124,13 @@ export {
 	remindForm,
 	saveAssignment,
 	saveSchoolDocument,
+	documentRecipients,
 	saveSchoolForm,
 	trackerCsv,
 	websiteEvents,
 } from './docs-forms.ts';
 export { hashPassword, verifyPassword } from './passwords.ts';
-export { chicagoInputToIso, formatChicago, isoToChicagoInput } from './time.ts';
+export { chicagoInputToIso, formatChicago, isoToChicagoInput, slotStarted, startedBy } from './time.ts';
 export {
 	FAMILY_COOKIE,
 	FAMILY_SESSION_DAYS,

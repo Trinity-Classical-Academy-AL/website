@@ -163,6 +163,10 @@ export async function setApplicantStage(id: string, stage: string, by: string): 
 	// Full application: the portal form when one is published and the candidate has an account; otherwise the link.
 	const [current] = await db()`select family_id, status from teacher_applicants where id = ${id}`;
 	if (!current) return { ok: false, error: 'That candidate no longer exists.' };
+	// A candidate who withdrew isn't emailed by a stage move: staff bring them back on purpose first.
+	if (current.status === 'withdrawn' && ['full_application', 'video_lesson', 'hired'].includes(stage)) {
+		return { ok: false, error: 'This candidate withdrew. If they’re back in, move them to Applied first, then on from there.' };
+	}
 	const form = stage === 'full_application' && current.family_id ? await teacherForm() : null;
 	const link = stage !== 'full_application' ? '' : form ? `${portalOrigin()}/teaching` : await teacherApplicationUrl();
 	if (stage === 'full_application' && !link) return { ok: false, error: current.family_id ? 'Publish a Teacher full application form (Documents & forms → Forms), or set the application link (Hiring → Application link).' : 'This candidate has no portal account. Set the full application link first (Hiring → Application link).' };
@@ -177,8 +181,10 @@ export async function setApplicantStage(id: string, stage: string, by: string): 
 		const [exists] = await db()`select 1 from form_assignments where teacher_applicant_id = ${id} and form_id = ${form}`;
 		if (!exists) await db()`insert into form_assignments (id, form_id, family_id, teacher_applicant_id) values (${randomUUID()}, ${form}, ${current.family_id}, ${id})`;
 	}
-	if (stage === 'full_application') { await sendTemplate('hiring.full-application', email, { name: first, link }); await log(id, by, 'email', 'Sent the full application'); }
-	if (stage === 'video_lesson') { await sendTemplate('hiring.video-lesson', email, { name: first }); await log(id, by, 'email', 'Invited to a video lesson interview'); }
+	// Each stage email goes once: moving back and forth doesn't send it again.
+	const sentBefore = async (note: string) => Boolean((await db()`select 1 from teacher_applicant_notes where applicant_id = ${id} and kind = 'email' and note = ${note} limit 1`)[0]);
+	if (stage === 'full_application' && !(await sentBefore('Sent the full application'))) { await sendTemplate('hiring.full-application', email, { name: first, link }); await log(id, by, 'email', 'Sent the full application'); }
+	if (stage === 'video_lesson' && !(await sentBefore('Invited to a video lesson interview'))) { await sendTemplate('hiring.video-lesson', email, { name: first }); await log(id, by, 'email', 'Invited to a video lesson interview'); }
 	if (stage === 'hired') {
 		const granted = await grantAccess({ email, roles: ['staff'], by });
 		await log(id, by, 'note', granted.ok ? 'Given Teacher access in the portal' : `Couldn’t give Teacher access: ${granted.error}`);

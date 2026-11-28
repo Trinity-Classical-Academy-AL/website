@@ -151,7 +151,7 @@ export async function removeSlotOccurrences(sql: Sql, ids: string[]): Promise<Ca
 	if (!ids.length) return [];
 	const holds = await cancelHolds(sql, { slotIds: ids });
 	await sql`delete from tour_slots where id = any(${ids}::uuid[])`;
-	return holds.map(h => ({ family_id: h.family_id, family_name: h.family_name, email: h.email, slot_date: h.slot_date!, start_time: h.start_time!, end_time: h.end_time! }));
+	return holds.map(h => ({ family_id: h.family_id, family_name: h.family_name, email: h.email, slot_date: h.slot_date!, start_time: h.start_time!, end_time: h.end_time!, slot_type: h.slot_type ?? undefined }));
 }
 export async function skipSeriesDate(id: string, date: string, restore = false): Promise<Result<{ cancelledHolds: CancelledHold[] }>> {
 	await dbReady();

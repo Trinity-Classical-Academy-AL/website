@@ -3,6 +3,7 @@ import type { Sql } from '../db.ts';
 import type { Result } from '../result.ts';
 import { slotAvailability } from './availability.ts';
 import { bookingWindowEnd } from './window.ts';
+import { startedBy } from '../time.ts';
 
 export type ReservationParty = {
 	familyId: string; name: string; email: string; phone: string;
@@ -40,6 +41,8 @@ export async function reserve(tx: Sql, input: {
 			if (!invited) return { ok: false, error: 'Interview times open once the school invites you to interview.' };
 		}
 	}
+	// A time that has already started can't be booked or confirmed (same day included).
+	if (slot && startedBy(String(slot.slot_date), String(slot.start_time), input.today)) return { ok: false, error: 'That time has already passed. Choose another.' };
 	if (!slot || Number(slot.taken) + (slot.capacity_unit === 'families' ? 1 : party.headCount) > Number(slot.capacity)) return { ok: false, error: 'That time is full.' };
 	let changed = true;
 	if (source.kind === 'confirmation') {
@@ -52,6 +55,8 @@ export async function reserve(tx: Sql, input: {
 		const [current] = await tx`select h.id, h.slot_id from tour_holds h left join tour_slots t on t.id = h.slot_id
 			where h.family_id = ${party.familyId} and h.kind = 'slot' and h.status <> 'cancelled'
 				and (coalesce(t.slot_type, 'tour') = 'interview') = ${interview}
+				-- A booking whose time has passed is history: a new booking starts a new record.
+				and (t.id is null or t.slot_date >= ${input.today}::date)
 			order by h.created_at desc limit 1`;
 		changed = !current || String(current.slot_id) !== slotId;
 		if (current) {

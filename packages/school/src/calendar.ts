@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { db, dbReady } from './db.ts';
-import { chicagoInputToIso } from './time.ts';
+import { chicagoInputToIso, eventDate, eventWhen } from './time.ts';
+import { sendTemplate } from './email-catalog.ts';
+import { routeEmail } from './accounts.ts';
+import { portalOrigin } from './email.ts';
 import { listTourSlotSummary } from './tours/slots.ts';
 import type { Result } from './result.ts';
 
@@ -54,7 +57,8 @@ const chicagoParts = (iso: string) => {
 export async function listCalendar(): Promise<CalendarItem[]> {
 	await dbReady();
 	const [events, slots] = await Promise.all([
-		db()`select e.*, (select coalesce(sum(r.head_count), 0)::int from rsvps r where r.event_id = e.id) as taken from events e order by starts_at`,
+		db()`select e.*, (select coalesce(sum(r.head_count), 0)::int from rsvps r where r.event_id = e.id)
+			+ (select coalesce(sum(g.head_count), 0)::int from event_guest_rsvps g where g.event_id = e.id) as taken from events e order by starts_at`,
 		listTourSlotSummary(),
 	]);
 	const fromEvents: CalendarItem[] = events.map((row) => {
@@ -74,7 +78,8 @@ export async function listCalendar(): Promise<CalendarItem[]> {
 	const families = new Map<string, string>(privateIds.length ? (await db()`
 		select distinct on (slot_id) slot_id, family_name from tour_holds where slot_id in ${db()(privateIds)} and status <> 'cancelled' order by slot_id, created_at`)
 		.map((row) => [String(row.slot_id), String(row.family_name || '')]) : []);
-	const fromTours: CalendarItem[] = slots.map((slot) => ({
+	// A requested time exists only for its family: once that booking is cancelled, it leaves the calendar.
+	const fromTours: CalendarItem[] = slots.filter((slot) => slot.type !== 'private_tour' || families.has(slot.id)).map((slot) => ({
 		key: `tour:${slot.id}`, source: 'tour', id: slot.id, type: slot.type === 'interview' ? 'interview' : slot.type === 'private_tour' ? 'private_tour' : 'tour',
 		title: slot.type === 'private_tour' ? `Tour: ${families.get(slot.id) || 'requested time'}` : slot.type === 'open_house' ? 'Open house' : slot.type === 'info_night' ? 'Info night' : slot.type === 'interview' ? 'Interview' : 'Campus tour',
 		date: slot.date, start: slot.start.slice(0, 5), end: slot.end.slice(0, 5), allDay: false,
@@ -140,8 +145,44 @@ export async function saveCalendarEvent(input: CalendarEventInput & { id?: strin
 	const built = buildEventRow(input);
 	if (!built.ok) return built;
 	const id = input.id || randomUUID();
+	const before = input.id ? await eventWhenWhere(id) : null;
 	await upsertEvent(id, built.row, input.imageKey);
+	if (before) await notifyEventChanged(id, before);
 	return { ok: true, id };
+}
+
+type WhenWhere = { startsAt: string; endsAt: string; allDay: boolean; location: string };
+
+/** An event's date, time and place, to tell RSVPs when one changes. */
+export async function eventWhenWhere(id: string): Promise<WhenWhere | null> {
+	const [row] = await db()`select starts_at, ends_at, all_day, location from events where id = ${id}`;
+	if (!row) return null;
+	return { startsAt: new Date(row.starts_at).toISOString(), endsAt: row.ends_at ? new Date(row.ends_at).toISOString() : '', allDay: Boolean(row.all_day), location: String(row.location || '') };
+}
+
+/**
+ * Tell everyone who RSVPed when an upcoming event's date, time or place changes.
+ * Title or description edits, and edits to past events, send nothing.
+ */
+export async function notifyEventChanged(id: string, before: WhenWhere): Promise<number> {
+	const after = await eventWhenWhere(id);
+	if (!after) return 0;
+	const same = before.startsAt === after.startsAt && before.endsAt === after.endsAt && before.allDay === after.allDay && before.location === after.location;
+	const ends = after.endsAt || new Date(new Date(after.startsAt).getTime() + 3 * 3600_000).toISOString();
+	if (same || new Date(ends).getTime() <= Date.now()) return 0;
+	const [event] = await db()`select title from events where id = ${id}`;
+	const families = await db()`select f.id, f.email from rsvps r join families f on f.id = r.family_id where r.event_id = ${id}`;
+	const guests = await db()`select email from event_guest_rsvps where event_id = ${id}`;
+	const vars = { event: String(event?.title ?? 'The event'), when: after.allDay ? eventDate(after.startsAt) : eventWhen(after.startsAt), place: after.location || 'Trinity Classical Academy', link: `${portalOrigin()}/events` };
+	const sent = new Set<string>();
+	const send = async (to: string) => {
+		if (!to || sent.has(to.toLowerCase())) return;
+		sent.add(to.toLowerCase());
+		await sendTemplate('event.changed', to, vars);
+	};
+	for (const family of families) await send(await routeEmail(String(family.id), 'tours', String(family.email)));
+	for (const guest of guests) await send(String(guest.email).trim());
+	return sent.size;
 }
 
 /** id: the booking (tour_holds) for a tour or interview; '' for an RSVP. */

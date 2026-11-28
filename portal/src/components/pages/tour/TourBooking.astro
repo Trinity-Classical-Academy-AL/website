@@ -40,10 +40,12 @@ const { family, csrf, showOther, view, slotHold, sent, openSlots } = Astro.props
 						const people = `${hold.headCount} ${hold.headCount === 1 ? 'person' : 'people'}`;
 						const proposed = hold.status === 'proposed';
 						const title = hold.kind === 'slot' ? hold.when : proposed ? hold.proposedWhen : hold.otherTime || 'Any time';
-						const state = hold.kind === 'slot' ? { label: 'Booked', tone: 'ok' } : proposed ? { label: 'We suggested this time', tone: 'ask' } : { label: 'Waiting for a reply', tone: 'wait' };
+						// Past times are history: no Cancel, no Accept.
+						const state = hold.past ? { label: hold.kind === 'slot' ? 'Past' : 'This time has passed', tone: 'wait' }
+							: hold.kind === 'slot' ? { label: 'Booked', tone: 'ok' } : proposed ? { label: 'We suggested this time', tone: 'ask' } : { label: 'Waiting for a reply', tone: 'wait' };
 						return <li>
 							<span class="tb-rt"><strong>{title}</strong><span class="mute small"><span class={`tb-dot ${state.tone}`} aria-hidden="true" />{state.label} · {people}</span></span>
-							{proposed ? (
+							{hold.past ? null : proposed ? (
 								<form method="post" data-enhance data-optimistic="close-sheet"><input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="accept" /><input type="hidden" name="id" value={hold.id} /><button class="btn btn-p btn-sm">Accept</button></form>
 							) : <a class="tb-x small" href={`/tour?cancel=${hold.id}`}>Cancel</a>}
 						</li>;

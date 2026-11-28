@@ -185,9 +185,14 @@ export async function grantAccess(input: { email: string; roles: string[]; by: s
 		[row] = await db()`select family_id from family_emails where email = ${email}`;
 	}
 	// Access is the person's: their other sign-in emails get it too.
+	const [had] = await db()`select roles from family_emails where email = ${email}`;
+	const added = roles.filter((role) => !((had?.roles as string[] | undefined) ?? []).includes(role));
 	await db()`update family_emails set roles = array(select distinct unnest(roles || ${roles}::text[])) where email in ${db()(await personEmails(email))}`;
-	const labels = roles.map((role) => PERSON_ROLES.find((item) => item.value === role)!.label).join(' and ');
-	await sendTemplate('access.granted', email, { roles: labels, signin: 'Sign in to see it in the sidebar.', link: portalOrigin() });
+	// Only new access is announced: re-adding roles someone already has sends nothing.
+	if (added.length) {
+		const labels = added.map((role) => PERSON_ROLES.find((item) => item.value === role)!.label).join(' and ');
+		await sendTemplate('access.granted', email, { roles: labels, signin: 'Sign in to see it in the sidebar.', link: portalOrigin() });
+	}
 	return { ok: true, created };
 }
 

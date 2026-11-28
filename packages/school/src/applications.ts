@@ -276,7 +276,9 @@ export async function sendAgreement(enrollmentId: string): Promise<void> {
 export async function agreementSigned(enrollmentId: string, signature: string): Promise<void> {
 	const [row] = await db()`select e.school_year, c.id as child_id, c.name, c.family_id from enrollments e join children c on c.id = e.child_id where e.id = ${enrollmentId}`;
 	if (!row) return;
-	await db()`update enrollments set status = 'enrolled', contract_signed_on = current_date, updated_at = now() where id = ${enrollmentId}`;
+	// Only an open (pending) enrollment is enrolled by signing: a withdrawn or waitlisted child isn't.
+	const [enrolled] = await db()`update enrollments set status = 'enrolled', contract_signed_on = current_date, updated_at = now() where id = ${enrollmentId} and status = 'pending' returning id`;
+	if (!enrolled) return;
 	await db()`update children set kind = 'student' where id = ${row.child_id}`;
 	await logFamilyActivity(String(row.family_id), 'note', signature || 'family', `${row.name}: enrollment agreement signed for ${row.school_year}`);
 	const contact = await familyContact(String(row.family_id));
@@ -319,11 +321,25 @@ export async function setApplicationStatus(id: string, status: string, by: strin
 	const classReach = status === 'accepted' ? await classReachSignupUrl() : '';
 	if (status === 'accepted' && !classReach) return { ok: false, error: 'Set the ClassReach sign-up link first (Applications → ClassReach link).' };
 	const decision = ['approved', 'declined', 'accepted'].includes(status);
+	const [current] = await db()`select status from applications where id = ${id}`;
+	if (!current) return { ok: false, error: 'That application no longer exists.' };
+	// Already there: nothing to do (and nothing to email).
+	if (String(current.status) === status) return { ok: true };
+	// Each stage's email goes once per application: moving back and forth doesn't send it again.
 	const [row] = await db()`
 		update applications set status = ${status}, status_by_staff = true, updated_at = now(),
-			decided_at = case when ${decision} then now() else decided_at end, decided_by = case when ${decision} then ${by} else decided_by end
-		where id = ${id} returning family_id, school_year, email, name, (select status from applications where id = ${id}) as before`;
+			decided_at = case when ${decision} then now() else decided_at end, decided_by = case when ${decision} then ${by} else decided_by end,
+			emailed_stages = case when ${status} = any(emailed_stages) or ${status} not in ('interview', 'approved', 'accepted') then emailed_stages else array_append(emailed_stages, ${status}) end
+		where id = ${id} returning family_id, school_year, email, name, (select status from applications where id = ${id}) as before,
+			(select ${status} = any(emailed_stages) from applications where id = ${id}) as already_emailed`;
 	if (!row) return { ok: false, error: 'That application no longer exists.' };
+	// Closed (not approved or withdrawn): release the family's upcoming interview time. No email; the school writes to them itself.
+	if ((CLOSED as string[]).includes(status) && row.family_id) await releaseInterview(String(row.family_id));
+	if (row.already_emailed) {
+		await openEnrollments(id);
+		if (row.family_id) await logFamilyActivity(String(row.family_id), 'note', by, `${row.school_year} application: ${applicationStatusLabel(status)}`);
+		return { ok: true };
+	}
 	// Approved: the full application goes out. Not approved sends nothing: the school contacts them itself.
 	if (status === 'approved' && row.before !== 'approved' && row.family_id) {
 		const assignment = await assignFullApplication(id);
@@ -344,6 +360,15 @@ export async function setApplicationStatus(id: string, status: string, by: strin
 	await openEnrollments(id);
 	if (row.family_id) await logFamilyActivity(String(row.family_id), 'note', by, `${row.school_year} application: ${applicationStatusLabel(status)}`);
 	return { ok: true };
+}
+
+/** Cancel a family's upcoming interview booking (quietly) when their application closes. */
+async function releaseInterview(familyId: string): Promise<number> {
+	const rows = await db()`update tour_holds h set status = 'cancelled' from tour_slots s
+		where s.id = h.slot_id and s.slot_type = 'interview' and h.family_id = ${familyId} and h.status <> 'cancelled'
+			and s.slot_date >= (now() at time zone 'America/Chicago')::date
+		returning h.id`;
+	return rows.length;
 }
 
 /** Email an accepted family the ClassReach sign-up link again. */
@@ -415,6 +440,9 @@ export async function setChildEnrollment(input: { applicationId: string; childId
 		const room = await gradeHasRoom(kid.schoolYear || String(app.school_year), kid.grade, input.childId);
 		if (!room.ok) return { ok: false, error: `${kid.grade === 'K' ? 'Kindergarten' : `Grade ${kid.grade}`} is full (${room.taken} of ${room.seats}). Waitlist ${kid.name.split(' ')[0]}, or raise the seats on the Re-enrollment page.` };
 	}
+	const [prior] = await db()`select status from enrollments where child_id = ${input.childId} and school_year = ${kid.schoolYear || app.school_year}`;
+	// Same status again: nothing changes and nobody is emailed again.
+	if (prior && String(prior.status) === input.status) return { ok: true };
 	await db()`
 		insert into enrollments (id, child_id, school_year, grade, status, contract_signed_on) values (${randomUUID()}, ${input.childId}, ${kid.schoolYear || app.school_year}, ${kid.grade}, ${input.status}, ${input.status === 'enrolled' ? db()`current_date` : null})
 		on conflict (child_id, school_year) do update set status = excluded.status, updated_at = now(),

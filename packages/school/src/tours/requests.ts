@@ -12,6 +12,7 @@ import { sendEmail, notifyStaff } from '../email.ts';
 import { routeEmail } from '../accounts.ts';
 import { cleanGrades, clip } from '../contact-input.ts';
 import { formatTourWhen } from './model.ts';
+import { slotStarted } from '../time.ts';
 import type { SlotFields } from './slots.ts';
 
 export async function requestOtherTourTime(input: {
@@ -62,6 +63,7 @@ export async function replyToTourRequest(input: {
 	const fields: SlotFields = {};
 	if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) fields.date = 'Enter a date.';
 	if (!/^\d{2}:\d{2}$/.test(input.start) || !/^\d{2}:\d{2}$/.test(input.end) || input.start >= input.end) fields.end = 'End must be after start.';
+	else if (!fields.date && slotStarted(input.date, input.start)) fields.date = 'That time has already passed. Choose a later one.';
 	if (Object.keys(fields).length) return { ok: false, error: fieldErrorMessage(fields, { plural: true }), fields };
 	const rows = await db()`select id, family_id, family_name, email, phone, head_count, grades, note from tour_holds where id = ${input.id} and kind = 'other' and status <> 'cancelled'`;
 	const hold = rows[0];
@@ -106,6 +108,7 @@ export async function acceptProposedHold(id: string, familyId: string): Promise<
 
 /** Replies and accepted proposals obey the same slot lock and capacity as bookings. */
 async function confirmRequestedTime(input: { id: string; party: ReservationParty; date: string; start: string; end: string; message?: string }): Promise<Result> {
+	if (slotStarted(input.date, input.start)) return { ok: false, error: 'That time has already passed. Ask the school for another.' };
 	return await db().begin(async tx => {
 		// Serialize creation at a requested time; a rule may also occupy the unique time key.
 		await tx`select pg_advisory_xact_lock(hashtext(${`tour-time:${input.date}:${input.start}:${input.end}`}))`;

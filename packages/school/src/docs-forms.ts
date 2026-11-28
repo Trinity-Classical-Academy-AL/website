@@ -162,8 +162,23 @@ export async function saveSchoolDocument(input: {
 	return { ok: true, id };
 }
 
+/** Guardians who can see this document (same rule as `seesDoc`), merged-away households left out. */
+export async function documentRecipients(id: string) {
+	await dbReady();
+	return db()`
+		select f.id, f.email from families f
+		join school_documents d on d.id = ${id}
+		where 'guardian' = any(f.roles) and f.merged_into_id is null
+			and (
+				d.audience = 'everyone'
+				or (d.audience = 'family' and d.family_id = f.id)
+				or (d.audience = 'grade' and exists (select 1 from children c where c.family_id = f.id and c.kind = 'student' and c.grade = d.grade))
+			)
+	`;
+}
+
 async function emailDocument(id: string, title: string) {
-	const guardians = await db()`select id, email from families where 'guardian' = any(roles)`;
+	const guardians = await documentRecipients(id);
 	for (const guardian of guardians) {
 		await sendTemplate('document.new', await routeEmail(String(guardian.id), 'announcements', String(guardian.email)), { title, link: `${portalOrigin()}/g/documents` });
 	}
@@ -327,6 +342,10 @@ export async function guardianForms(familyId: string) {
 		join school_forms f on f.id = a.form_id
 		left join children s on s.id = a.student_id
 		where a.family_id = ${familyId} and f.status = 'open'
+			-- A closed application or enrollment closes its open forms (submitted ones stay as a record).
+			and (a.status = 'submitted' or (
+				(a.application_id is null or exists (select 1 from applications app where app.id = a.application_id and app.status in ('interview', 'approved')))
+				and (f.purpose <> 'contract' or exists (select 1 from enrollments e where e.id = a.enrollment_id and e.status = 'pending'))))
 		order by f.due_on nulls last, f.title
 	`;
 	return rows.map((row) => ({
@@ -351,6 +370,10 @@ export async function saveAssignment(input: { familyId: string; id: string; answ
 	const rows = await db()`
 		select a.id, a.answers as saved, a.application_id, a.enrollment_id, a.teacher_applicant_id, f.questions, f.purpose from form_assignments a join school_forms f on f.id = a.form_id
 		where a.id = ${input.id} and a.family_id = ${input.familyId} and a.status <> 'submitted'
+			-- A closed application or enrollment closes its open forms (submitted ones stay as a record).
+			and (a.status = 'submitted' or (
+				(a.application_id is null or exists (select 1 from applications app where app.id = a.application_id and app.status in ('interview', 'approved')))
+				and (f.purpose <> 'contract' or exists (select 1 from enrollments e where e.id = a.enrollment_id and e.status = 'pending'))))
 	`;
 	if (!rows[0]) return { ok: false, error: 'That form is not open for your family.', fields: [] };
 	const questions = jsonValue<Question[]>(rows[0].questions, []);

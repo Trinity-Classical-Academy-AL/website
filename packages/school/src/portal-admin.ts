@@ -169,23 +169,37 @@ export async function saveAnnouncement(input: {
 	const signedBy = (input.signedBy ?? '').trim().slice(0, 200) || 'Trinity Classical Academy';
 	if (!inPortal && !input.emailIt) return { ok: false, error: 'Choose where it goes: the portal, email, or both.' };
 	const id = input.id || randomUUID();
-	const status = input.publish ? 'sent' : 'draft';
-	const sentAt = input.publish ? new Date().toISOString() : null;
+	// Decide from what's stored, not from the form: a stale tab must not re-publish (and re-email)
+	// a sent announcement, and Save draft must not pull a sent one back to draft.
+	let sendEmail = false;
 	if (input.id) {
-		await db()`
-			update announcements
-			set title = ${title}, body = ${body}, audience = ${audience}, status = ${status}, in_portal = ${inPortal}, sign_off = ${signOff}, signed_by = ${signedBy},
-				emailed = ${input.emailIt}, sent_at = coalesce(${sentAt}::timestamptz, sent_at)
-			where id = ${id}
-		`;
+		const outcome = await db().begin(async (tx) => {
+			const [prev] = await tx`select status, emailed from announcements where id = ${id} for update`;
+			if (!prev) return 'missing' as const;
+			const wasSent = String(prev.status) === 'sent';
+			const status = wasSent || input.publish ? 'sent' : 'draft';
+			// A sent announcement emails at most once: only when it was never emailed and staff now ask for it.
+			sendEmail = status === 'sent' && input.emailIt && !(wasSent && prev.emailed === true);
+			const emailed = wasSent ? prev.emailed === true || sendEmail : input.emailIt;
+			await tx`
+				update announcements
+				set title = ${title}, body = ${body}, audience = ${audience}, status = ${status}, in_portal = ${inPortal}, sign_off = ${signOff}, signed_by = ${signedBy},
+					emailed = ${emailed}, sent_at = case when ${!wasSent && status === 'sent'}::boolean then now() else sent_at end
+				where id = ${id}
+			`;
+			return 'ok' as const;
+		});
+		if (outcome === 'missing') return { ok: false, error: 'That announcement was deleted. Start a new one.' };
 	} else {
+		const status = input.publish ? 'sent' : 'draft';
+		sendEmail = input.publish && input.emailIt;
 		await db()`
 			insert into announcements (id, title, body, audience, status, emailed, in_portal, sign_off, signed_by, sent_at)
-			values (${id}, ${title}, ${body}, ${audience}, ${status}, ${input.emailIt}, ${inPortal}, ${signOff}, ${signedBy}, ${sentAt}::timestamptz)
+			values (${id}, ${title}, ${body}, ${audience}, ${status}, ${input.emailIt}, ${inPortal}, ${signOff}, ${signedBy}, ${input.publish ? new Date().toISOString() : null}::timestamptz)
 		`;
 	}
 	let mailed = 0;
-	if (input.publish && input.emailIt) {
+	if (sendEmail) {
 		const guardians = await announcementRecipients(audience);
 		for (const guardian of guardians) {
 			await sendTemplate('announcement', await routeEmail(String(guardian.id), 'announcements', String(guardian.email)), { title, body: richTextToPlain(body), bodyHtml: body, signoff: signOff, signer: signedBy });

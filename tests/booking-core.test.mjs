@@ -109,9 +109,13 @@ if (!process.execArgv.includes('--experimental-test-module-mocks')) {
   const fullRequest=await f.hold(null,f.families[1],'proposed','other',{proposed_date:input.date,proposed_start:input.start,proposed_end:input.end});
   assert.deepEqual(await s.acceptProposedHold(fullRequest,f.families[1]),{ok:false,error:'That time is full.'});
   assert.deepEqual(await s.replyToTourRequest({...input,id:fullRequest,mode:'confirmed'}),{ok:false,error:'That time is full.'}); assert.deepEqual(calls,[]);
-  // Staff confirmations intentionally bypass public date/publication/window restrictions.
-  const hidden=await f.slot({date:'2020-01-01',capacity:6,published:false});
+  // Staff confirmations bypass publication/window restrictions, but never confirm (or propose) a time that has passed.
   const confirmed=await f.hold();
+  const past=await s.replyToTourRequest({id:confirmed,date:'2020-01-01',start:'03:00',end:'03:30',mode:'confirmed',message:''});
+  assert.equal(past.ok,false); assert.ok(past.fields.date);
+  assert.equal((await s.replyToTourRequest({id:confirmed,date:'2020-01-01',start:'03:00',end:'03:30',mode:'proposed',message:''})).ok,false);
+  assert.deepEqual(calls,[]);
+  const hidden=await f.slot({date:'2027-02-03',capacity:6,published:false});
   assert.deepEqual(await s.replyToTourRequest({id:confirmed,date:hidden.date,start:hidden.start,end:hidden.end,mode:'confirmed',message:' Welcome '}),{ok:true});
   assert.deepEqual(calls,[['email',{to:'routed@example.com',subject:'Your Trinity tour is confirmed',template:'tour.confirmed'}]]);
   assert.deepEqual(await s.replyToTourRequest({...input,id:randomUUID()}),{ok:false,error:'That request is no longer open.'});
@@ -159,7 +163,7 @@ if (!process.execArgv.includes('--experimental-test-module-mocks')) {
    if ('notified' in result) assert.equal(result.notified,active.length);
    if ('cancelledHolds' in result) {
     assert.equal(result.cancelledHolds.length,active.length);
-    assert.deepEqual(Object.keys(result.cancelledHolds[0]).sort(),['email','end_time','family_id','family_name','slot_date','start_time']);
+    assert.deepEqual(Object.keys(result.cancelledHolds[0]).sort(),['email','end_time','family_id','family_name','slot_date','slot_type','start_time']);
    }
    const rows=await s.db()`select id,status,slot_id from tour_holds where id=any(${active}::uuid[])`;
    assert.ok(rows.every(x=>x.status==='cancelled' && x.slot_id===null));

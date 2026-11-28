@@ -5,6 +5,11 @@ import { fieldErrorMessage } from '../result.ts';
 import { chicagoToday, cleanMeetingUrl, listSeriesOccurrences, removeSlotOccurrences, skipSeriesDate, deleteSeries, deleteSeriesFrom, type CapacityUnit } from '../scheduling/schedule-series.ts';
 import { SLOT_TYPES, formatTourWhen, type SlotType } from './model.ts';
 import { notifyCancelledTours } from './notifications.ts';
+import { slotStarted } from '../time.ts';
+import { CAMPUS } from '../campus.ts';
+import { sendTemplate } from '../email-catalog.ts';
+import { portalOrigin } from '../email.ts';
+import { routeEmail } from '../accounts.ts';
 
 /** Kept for older callers. Tour times are only created by staff or rules. */
 export async function ensureTourSlots(): Promise<void> {}
@@ -92,6 +97,8 @@ export async function updateTourSlot(input: {
 		where slot_date = ${input.date}::date and start_time = ${input.start} and end_time = ${input.end} and id <> ${input.id}
 	`;
 	if (clash[0]) return { ok: false, error: 'That time already exists.' };
+	const [before] = await db()`select slot_date::text as slot_date, start_time, end_time, location, meeting_url from tour_slots where id = ${input.id}`;
+	if (!before) return { ok: false, error: 'That time is already gone.' };
 	await db()`
 		update tour_slots
 		set slot_date = ${input.date}::date, start_time = ${input.start}, end_time = ${input.end},
@@ -99,7 +106,26 @@ export async function updateTourSlot(input: {
 			location = ${(input.location ?? '').trim().slice(0, 300)}, meeting_url = ${meetingUrl ?? ''}
 		where id = ${input.id}
 	`;
+	// A booked time that moves (or changes place) tells the families on it; their confirmation had the old details.
+	const moved = String(before.slot_date) !== input.date || String(before.start_time) !== input.start || String(before.end_time) !== input.end;
+	const placeChanged = String(before.location ?? '') !== (input.location ?? '').trim().slice(0, 300) || String(before.meeting_url ?? '') !== (meetingUrl ?? '');
+	if ((moved || placeChanged) && !slotStarted(input.date, input.start)) await notifyMovedBookings(input.id);
 	return { ok: true };
+}
+
+/** Email each family booked on a time that staff changed, with the new details. */
+async function notifyMovedBookings(slotId: string): Promise<number> {
+	const [slot] = await db()`select slot_date::text as slot_date, start_time, end_time, slot_type, location, meeting_url from tour_slots where id = ${slotId}`;
+	if (!slot) return 0;
+	const holds = await db()`select family_id, family_name, email from tour_holds where slot_id = ${slotId} and status <> 'cancelled'`;
+	const when = formatTourWhen(String(slot.slot_date), String(slot.start_time), String(slot.end_time));
+	const where = [String(slot.location || '') || CAMPUS, slot.meeting_url && `Join online: ${slot.meeting_url}`].filter(Boolean).join('\n');
+	const interview = slot.slot_type === 'interview';
+	for (const hold of holds) {
+		const inbox = await routeEmail(String(hold.family_id), 'tours', String(hold.email));
+		await sendTemplate(interview ? 'interview.changed' : 'tour.changed', inbox, { name: String(hold.family_name), when, campus: where, link: `${portalOrigin()}/${interview ? 'applications' : 'tour'}` });
+	}
+	return holds.length;
 }
 
 export async function deleteTourSlot(id: string): Promise<Result<{ notified: number }>> {
@@ -115,14 +141,13 @@ export async function deleteTourSlot(id: string): Promise<Result<{ notified: num
 		return removeSlotOccurrences(tx as unknown as ReturnType<typeof db>, [id]);
 	});
 	if (!holds) return { ok: false, error: 'That time is already gone.' };
-	await notifyCancelledTours(holds);
-	return { ok: true, notified: holds.length };
+	return { ok: true, notified: await notifyCancelledTours(holds) };
 }
 
 export async function skipTourSeriesDate(id: string, date: string, restore = false) {
 	const result = await skipSeriesDate(id, date, restore);
-	if (result.ok && result.cancelledHolds) await notifyCancelledTours(result.cancelledHolds);
-	return { ...result, notified: result.ok ? result.cancelledHolds.length : 0 };
+	const notified = result.ok && result.cancelledHolds ? await notifyCancelledTours(result.cancelledHolds) : 0;
+	return { ...result, notified };
 }
 export async function deleteTourSeries(id: string) {
 	const result = await deleteSeries(id);

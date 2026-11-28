@@ -303,3 +303,14 @@ export function isFlyerExpired(
 	const expirationTime = getFlyerExpirationTime(expirationDate, timeZone);
 	return expirationTime !== undefined && now.getTime() >= expirationTime;
 }
+
+/** True once a tour or interview time (a Chicago date and HH:MM start) has started. Past times are history. */
+export function slotStarted(date: string, start: string, now = Date.now()): boolean {
+	const iso = chicagoInputToIso(`${date}T${String(start || '00:00').slice(0, 5)}`);
+	return Boolean(iso) && new Date(iso).getTime() <= now;
+}
+
+/** Like `slotStarted`, against a given "today" (tests pass one): earlier dates have passed; today's times by the clock. */
+export function startedBy(date: string, start: string, today: string): boolean {
+	return date < today || (date === today && today === chicagoToday() && slotStarted(date, start));
+}

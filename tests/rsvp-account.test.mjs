@@ -131,6 +131,8 @@ test('account RSVP upserts, notes, limits, closed events, guardian updates, CSV 
 			await db().unsafe(`update events set ${change} where id = '${event}'`);
 			assert.equal((await saveAccountRsvp(input)).ok, false);
 		}
+		// The event is upcoming again before it's deleted: only an upcoming event's RSVPs hear it was cancelled.
+		await db().unsafe(`update events set collect_rsvp = true, starts_at = now() + interval '1 day', ends_at = null where id = '${event}'`);
 		const output = console.info;
 		const messages = [];
 		try {

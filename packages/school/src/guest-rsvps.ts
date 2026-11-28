@@ -23,20 +23,42 @@ export async function accountRsvp(eventId: string, familyId: string) {
 }
 
 export async function saveAccountRsvp(input: { eventId: string; familyId: string; headCount: number; note?: string }): Promise<Result> {
+	const result = await writeAccountRsvp(input);
+	return result.ok ? { ok: true } : result;
+}
+
+/** Save an account RSVP. `previous` is the head count before (null when it's new), so callers email on changes only. */
+export async function writeAccountRsvp(input: { eventId: string; familyId: string; headCount: number; note?: string }): Promise<Result<{ previous: number | null }>> {
 	if (!Number.isInteger(input.headCount) || input.headCount < 1) return { ok: false, error: 'Enter how many people are coming.' };
 	const note = input.note?.trim();
 	if (note && note.length > 1000) return { ok: false, error: 'Keep your note to 1,000 characters.' };
 	if (!validEventId(input.eventId)) return { ok: false, error: 'RSVPs are closed for this event.' };
 	if (!validEventId(input.familyId)) return { ok: false, error: 'Sign in to RSVP.' };
 	await dbReady();
-	// Availability and account existence are checked in the write, including stale forms.
-	const rows = await db()`insert into rsvps (id, event_id, family_id, head_count, note)
-		select ${randomUUID()}::uuid, e.id, f.id, ${input.headCount}, ${note ?? ''} from events e cross join families f
-		where e.id = ${input.eventId} and f.id = ${input.familyId}
-			and e.collect_rsvp and coalesce(e.ends_at, e.starts_at + interval '3 hours') > now()
-		on conflict (event_id, family_id) do update set head_count = excluded.head_count,
-			note = case when ${note !== undefined} then excluded.note else rsvps.note end, updated_at = now() returning id`;
-	return rows.length ? { ok: true } : { ok: false, error: 'This account or event is no longer available for RSVPs.' };
+	// Availability, the event's limit and account existence are checked in the write (stale forms too).
+	// The event row is locked so two families can't both take the last seats.
+	return db().begin(async (tx) => {
+		const [event] = await tx`select id, capacity from events
+			where id = ${input.eventId} and collect_rsvp and coalesce(ends_at, starts_at + interval '3 hours') > now() for update`;
+		const [family] = await tx`select id from families where id = ${input.familyId}`;
+		if (!event || !family) return { ok: false as const, error: 'This account or event is no longer available for RSVPs.' };
+		const [prev] = await tx`select head_count from rsvps where event_id = ${input.eventId} and family_id = ${input.familyId}`;
+		const previous = prev ? Number(prev.head_count) : null;
+		if (event.capacity != null && input.headCount > (previous ?? 0)) {
+			const [taken] = await tx`select coalesce(sum(head_count), 0)::int as heads from (
+				select head_count from rsvps where event_id = ${input.eventId} and family_id <> ${input.familyId}
+				union all select head_count from event_guest_rsvps where event_id = ${input.eventId}) r`;
+			const left = Number(event.capacity) - Number(taken.heads);
+			if (input.headCount > left) {
+				return { ok: false as const, error: left > 0 ? `Only ${left} ${left === 1 ? 'spot is' : 'spots are'} left for this event.` : 'This event is full.' };
+			}
+		}
+		await tx`insert into rsvps (id, event_id, family_id, head_count, note)
+			values (${randomUUID()}, ${input.eventId}, ${input.familyId}, ${input.headCount}, ${note ?? ''})
+			on conflict (event_id, family_id) do update set head_count = excluded.head_count,
+				note = case when ${note !== undefined}::boolean then excluded.note else rsvps.note end, updated_at = now()`;
+		return { ok: true as const, previous };
+	});
 }
 
 export async function guestRsvps(eventId: string) {

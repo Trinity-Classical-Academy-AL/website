@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { db, dbReady } from './db.ts';
-import { buildEventRow, upsertEvent, type CalendarEventInput } from './calendar.ts';
+import { buildEventRow, eventWhenWhere, notifyEventChanged, upsertEvent, type CalendarEventInput } from './calendar.ts';
 import { deleteEvent } from './data.ts';
 import { chicagoToday } from './time.ts';
 import { seriesHits } from './scheduling/schedule-series.ts';
@@ -99,7 +99,10 @@ async function applySeries(id: string, input: Template, rule: EventRule, from: s
 		if (!wanted.has(day) || have.has(day)) { await deleteEvent(String(row.id)); continue; }
 		have.add(day);
 		const built = buildEventRow({ ...template, date: day, showPopup: false });
-		if (built.ok) await upsertEvent(String(row.id), built.row, input.imageKey, id);
+		if (!built.ok) continue;
+		const before = await eventWhenWhere(String(row.id));
+		await upsertEvent(String(row.id), built.row, input.imageKey, id);
+		if (before) await notifyEventChanged(String(row.id), before);
 	}
 	for (const day of wanted) {
 		if (have.has(day)) continue;
@@ -200,5 +203,8 @@ export async function adoptIntoSeries(eventId: string, seriesId: string): Promis
 	await db()`update events set series_id = ${seriesId} where id = ${eventId}`;
 	const [series] = await db()`select template from event_series where id = ${seriesId}`;
 	const built = buildEventRow({ ...(series.template as Template), date: String(row.day), showPopup: false });
-	if (built.ok) await upsertEvent(eventId, built.row, undefined, seriesId);
+	if (!built.ok) return;
+	const before = await eventWhenWhere(eventId);
+	await upsertEvent(eventId, built.row, undefined, seriesId);
+	if (before) await notifyEventChanged(eventId, before);
 }

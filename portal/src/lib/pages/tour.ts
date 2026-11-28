@@ -16,8 +16,8 @@ export async function loadTour(Astro: AstroGlobal) {
 	let view = family ? await familyTourView(family.id) : { slots: [], holds: [], summary: null };
 	const actionResult = family ? await runActions(Astro, {
 		cancel: async (form) => {
-			await cancelTourHold(String(form.get('id') ?? ''), family.id);
-			return { redirect: '/tour?cancelled=1' };
+			const cancelled = await cancelTourHold(String(form.get('id') ?? ''), family.id);
+			return cancelled ? { redirect: '/tour?cancelled=1' } : { error: 'That tour can’t be cancelled: it has already happened or was cancelled.' };
 		},
 		accept: async (form) => redirectOnSuccess(await acceptProposedHold(String(form.get('id') ?? ''), family.id), '/tour?saved=1'),
 		other: async (form) => {
@@ -46,12 +46,12 @@ export async function loadTour(Astro: AstroGlobal) {
 		saved = false;
 		view = await familyTourView(family.id);
 	}
-	const slotHold = view.holds.find((hold) => hold.kind === 'slot');
+	const slotHold = view.holds.find((hold) => hold.kind === 'slot' && !hold.past);
 	// Only campus tours, and never full ones; a family's own booked time stays so they can see it.
 	const openSlots = view.slots.filter((slot) => slot.type === 'tour' && !slot.unavailable);
 	const sent = saved;
 	const cancelId = Astro.url.searchParams.get('cancel') || '';
-	const cancelling = view.holds.find((hold) => hold.id === cancelId);
+	const cancelling = view.holds.find((hold) => hold.id === cancelId && !hold.past);
 	const requestedToast = toastFrom(Astro.url, { requested: 'Request sent.' });
 	const cancelledToast = toastFrom(Astro.url, { cancelled: 'Tour cancelled.' });
 	return { family, csrf, error, showOther, view, openSlots, slotHold, sent, cancelling, requestedToast, cancelledToast };

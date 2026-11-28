@@ -438,6 +438,20 @@ end $$;
 -- Staff-only notes on an application: interview notes, pastoral reference.
 alter table applications add column if not exists staff_notes text not null default '';
 alter table applications add column if not exists reference jsonb not null default '{}';
+-- Stage emails (interview invite, approved, accepted) already sent, so moving back and forth doesn't resend.
+-- Backfilled once from where each application has got to.
+alter table applications add column if not exists emailed_stages text[] not null default '{}';
+do $$ begin
+  if not exists (select 1 from settings where key = 'emailed_stages_v1') then
+    update applications set emailed_stages = case status
+      when 'interview' then array['interview']
+      when 'approved' then array['interview', 'approved']
+      when 'application_submitted' then array['interview', 'approved']
+      when 'accepted' then array['interview', 'approved', 'accepted']
+      else '{}'::text[] end;
+    insert into settings (key, value) values ('emailed_stages_v1', 'true'::jsonb) on conflict (key) do nothing;
+  end if;
+end $$;
 create unique index if not exists family_join_requests_open on family_join_requests (from_family_id, to_family_id) where status = 'pending';
 alter table email_tokens add column if not exists email text not null default '';
 create table if not exists schedule_series (
@@ -826,6 +840,10 @@ create table if not exists scores (
 );
 -- Missing work counts as zero until it's turned in; families get an email when work is marked missing.
 alter table scores add column if not exists missing boolean not null default false;
+-- Set once the family was emailed that this work is missing, so un-marking and re-marking doesn't email again.
+alter table scores add column if not exists missing_emailed boolean not null default false;
+-- Set once the family was emailed an unexpected absence that day (a correction follows if it's changed).
+alter table attendance add column if not exists absent_emailed boolean not null default false;
 -- One email per course and quarter when a student's grade falls below C-; cleared when it recovers.
 create table if not exists grade_alerts (
   course_id uuid not null references courses(id) on delete cascade,

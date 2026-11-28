@@ -222,7 +222,8 @@
         "headCount": 2,
         "proposedWhen": "Friday, January 8, 2027, 9:00 AM–10:00 AM",
         "location": "",
-        "meetingUrl": ""
+        "meetingUrl": "",
+        "past": false
       },
       {
         "id": "HOLD",
@@ -237,7 +238,8 @@
         "headCount": 2,
         "proposedWhen": "",
         "location": "",
-        "meetingUrl": ""
+        "meetingUrl": "",
+        "past": false
       },
       {
         "id": "HOLD",
@@ -252,7 +254,8 @@
         "headCount": 2,
         "proposedWhen": "",
         "location": "",
-        "meetingUrl": ""
+        "meetingUrl": "",
+        "past": false
       },
       {
         "id": "HOLD",
@@ -267,7 +270,8 @@
         "headCount": 2,
         "proposedWhen": "",
         "location": "",
-        "meetingUrl": ""
+        "meetingUrl": "",
+        "past": false
       },
       {
         "id": "HOLD",
@@ -282,7 +286,8 @@
         "headCount": 2,
         "proposedWhen": "",
         "location": "",
-        "meetingUrl": ""
+        "meetingUrl": "",
+        "past": false
       },
       {
         "id": "HOLD",
@@ -297,7 +302,8 @@
         "headCount": 2,
         "proposedWhen": "",
         "location": "",
-        "meetingUrl": ""
+        "meetingUrl": "",
+        "past": false
       }
     ]
   },

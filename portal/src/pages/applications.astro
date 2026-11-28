@@ -27,8 +27,8 @@ const result = await runActions(Astro, {
 		return outcome.ok ? { redirect: '/applications?booked=1' } : { error: outcome.error };
 	},
 	'cancel-interview': async (form) => {
-		await cancelTourHold(String(form.get('id') ?? ''), family.id);
-		return { redirect: '/applications?unbooked=1' };
+		const cancelled = await cancelTourHold(String(form.get('id') ?? ''), family.id);
+		return cancelled ? { redirect: '/applications?unbooked=1' } : { error: 'That interview can’t be cancelled: it has already happened or was cancelled.' };
 	},
 	'add-child': async (form) => {
 		const mine = (await listFamilyApplications(family.id)).some((app) => app.id === String(form.get('id') ?? ''));
@@ -48,7 +48,7 @@ const [applications, interview, forms] = await Promise.all([listFamilyApplicatio
 // Enrollment agreements to sign, by child name.
 const agreements = new Map(forms.filter((form) => form.purpose === 'contract' && form.studentId).map((form) => [form.studentId!, form]));
 const interviewSlots = interview.slots.filter((slot) => !slot.unavailable);
-const interviewHold = interview.holds.find((hold) => hold.kind === 'slot');
+const interviewHold = interview.holds.find((hold) => hold.kind === 'slot' && !hold.past);
 const upcoming = shiftSchoolYear(schoolYearOf(), 1);
 const grades = ['K', '1', '2', '3', '4', '5', '6', '7', '8'];
 const tone = (status: string | null) => status === 'enrolled' ? 'b-green' : status === 'waitlisted' ? 'b-gold' : 'b-gray';

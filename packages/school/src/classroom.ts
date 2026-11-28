@@ -244,17 +244,31 @@ export async function saveAttendance(classId: string, day: string, marks: Record
 	await dbReady();
 	const roster = await classAttendance(classId, day);
 	const surprise: string[] = [];
+	const corrected: string[] = [];
 	for (const kid of roster) {
 		const status = ATTENDANCE.some((item) => item.value === marks[kid.childId]) ? marks[kid.childId] : 'present';
 		if (kid.status === status) continue;
-		await db()`insert into attendance (child_id, day, status, reported_by) values (${kid.childId}, ${day}::date, ${status}, ${by})
-			on conflict (child_id, day) do update set status = excluded.status, reported_by = excluded.reported_by, updated_at = now()`;
-		if (status === 'absent' && !kid.reportedBy.startsWith('family:')) surprise.push(kid.childId);
+		const [row] = await db()`insert into attendance (child_id, day, status, reported_by) values (${kid.childId}, ${day}::date, ${status}, ${by})
+			on conflict (child_id, day) do update set status = excluded.status, reported_by = excluded.reported_by, updated_at = now()
+			returning absent_emailed`;
+		if (status === 'absent' && !kid.reportedBy.startsWith('family:') && !row?.absent_emailed) surprise.push(kid.childId);
+		// The family was told about an absence that turned out to be a mistake: tell them it's fixed.
+		if (kid.status === 'absent' && status !== 'absent' && status !== 'excused' && row?.absent_emailed) corrected.push(kid.childId);
 	}
-	if (!surprise.length || day !== chicagoDay()) return;
-	const kids = await db()`select c.id, c.name, c.family_id, f.email from children c join families f on f.id = c.family_id where c.id = any(${surprise}::uuid[])`;
-	for (const kid of kids) {
-		await sendTemplate('attendance.absent', await routeEmail(String(kid.family_id), 'announcements', String(kid.email)), { child: String(kid.name).split(' ')[0], link: `${portalOrigin()}/g/messages?child=${kid.id}` });
+	if (day !== chicagoDay()) return;
+	if (surprise.length) {
+		const kids = await db()`select c.id, c.name, c.family_id, f.email from children c join families f on f.id = c.family_id where c.id = any(${surprise}::uuid[])`;
+		for (const kid of kids) {
+			const sent = await sendTemplate('attendance.absent', await routeEmail(String(kid.family_id), 'announcements', String(kid.email)), { child: String(kid.name).split(' ')[0], link: `${portalOrigin()}/g/messages?child=${kid.id}` });
+			if (sent.reason !== 'turned-off') await db()`update attendance set absent_emailed = true where child_id = ${kid.id} and day = ${day}::date`;
+		}
+	}
+	if (corrected.length) {
+		const kids = await db()`select c.id, c.name, c.family_id, f.email from children c join families f on f.id = c.family_id where c.id = any(${corrected}::uuid[])`;
+		for (const kid of kids) {
+			const status = ATTENDANCE.find((item) => item.value === (marks[String(kid.id)] || 'present'))?.label.toLowerCase() ?? 'present';
+			await sendTemplate('attendance.corrected', await routeEmail(String(kid.family_id), 'announcements', String(kid.email)), { child: String(kid.name).split(' ')[0], status });
+		}
 	}
 }
 
@@ -556,7 +570,7 @@ export async function saveScores(assignmentId: string, entries: Record<string, s
 	await dbReady();
 	const [assignment] = await db()`select a.id, a.title, a.due_on::text as due_on, a.published, co.id as course_id, co.subject, co.grading, cl.school_year from assignments a join courses co on co.id = a.course_id join classes cl on cl.id = co.class_id where a.id = ${assignmentId}`;
 	if (!assignment) return;
-	const before = await db()`select child_id, points, mark, excused, missing from scores where assignment_id = ${assignmentId}`;
+	const before = await db()`select child_id, points, mark, excused, missing, missing_emailed from scores where assignment_id = ${assignmentId}`;
 	const newlyMissing: string[] = [];
 	const touched: string[] = [];
 	for (const [childId, raw] of Object.entries(entries)) {
@@ -573,7 +587,7 @@ export async function saveScores(assignmentId: string, entries: Record<string, s
 		await db()`insert into scores (assignment_id, child_id, points, mark, excused, missing) values (${assignmentId}, ${childId}, ${points}, ${mark}, ${excused}, ${missing})
 			on conflict (assignment_id, child_id) do update set points = excluded.points, mark = excluded.mark, excused = excluded.excused, missing = excluded.missing, updated_at = now()`;
 		touched.push(childId);
-		if (missing && !was?.missing) newlyMissing.push(childId);
+		if (missing && !was?.missing && !was?.missing_emailed) newlyMissing.push(childId);
 	}
 	if (!touched.length) return;
 	// Only work families can see on the agenda is worth an email about.
@@ -581,7 +595,9 @@ export async function saveScores(assignmentId: string, entries: Record<string, s
 		const kids = await db()`select c.id, c.name, c.family_id, f.email from children c join families f on f.id = c.family_id where c.id = any(${newlyMissing}::uuid[])`;
 		const due = assignment.due_on ? new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' }).format(new Date(`${assignment.due_on}T12:00:00Z`)) : 'recently';
 		for (const kid of kids) {
-			await sendTemplate('classroom.missing', await routeEmail(String(kid.family_id), 'announcements', String(kid.email)), { child: String(kid.name).split(' ')[0], title: String(assignment.title), subject: String(assignment.subject), due, link: `${portalOrigin()}/g/students/${kid.id}?tab=grades` });
+			const sent = await sendTemplate('classroom.missing', await routeEmail(String(kid.family_id), 'announcements', String(kid.email)), { child: String(kid.name).split(' ')[0], title: String(assignment.title), subject: String(assignment.subject), due, link: `${portalOrigin()}/g/students/${kid.id}?tab=grades` });
+			// Once per assignment: clearing "M" and marking it again doesn't email again.
+			if (sent.reason !== 'turned-off') await db()`update scores set missing_emailed = true where assignment_id = ${assignmentId} and child_id = ${kid.id}`;
 		}
 	}
 	if (assignment.grading !== 'letter' || !assignment.due_on) return;

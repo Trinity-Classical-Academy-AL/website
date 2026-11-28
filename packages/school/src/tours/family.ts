@@ -3,6 +3,7 @@ import { db } from '../db.ts';
 import { chicagoToday, materializeSeriesOccurrences, type CapacityUnit } from '../scheduling/schedule-series.ts';
 import { formatTourWhen, type SlotType, type TourStatus } from './model.ts';
 import { publishedTourSummary } from './website.ts';
+import { startedBy } from '../time.ts';
 
 export type FamilySlot = {
 	id: string;
@@ -36,6 +37,8 @@ export type FamilyHold = {
 	proposedWhen: string;
 	location: string;
 	meetingUrl: string;
+	/** The booked (or proposed) time has started: shown as history, with no Cancel or Accept. */
+	past: boolean;
 };
 
 /**
@@ -98,6 +101,8 @@ export async function familyTourView(familyId: string, today = chicagoToday(), k
 			proposedWhen: row.proposed_date ? formatTourWhen(String(row.proposed_date), String(row.proposed_start || '00:00'), String(row.proposed_end || row.proposed_start || '00:00')) : '',
 			location: String(row.location ?? ''),
 			meetingUrl: String(row.meeting_url ?? ''),
+			past: row.slot_date ? startedBy(String(row.slot_date), String(row.start_time), today)
+				: row.status === 'proposed' && row.proposed_date ? startedBy(String(row.proposed_date), String(row.proposed_start || '23:59'), today) : false,
 		})),
 	};
 }

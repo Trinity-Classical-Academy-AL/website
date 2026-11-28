@@ -11,6 +11,7 @@ import { csvResponse, toCsv } from '../csv.ts';
 import { chicagoToday, materializeSeriesOccurrences } from '../scheduling/schedule-series.ts';
 import { cleanGrades, clip } from '../contact-input.ts';
 import { TOUR_STATUSES, formatTourWhen, slotTypeLabel, type TourStatus } from './model.ts';
+import { slotStarted } from './notifications.ts';
 
 export async function saveSlotBooking(input: {
 	familyId: string;
@@ -48,17 +49,20 @@ export async function saveSlotBooking(input: {
 
 export async function cancelTourHold(id: string, familyId: string): Promise<boolean> {
 	await dbReady();
+	// A time that has already started can't be cancelled: it happened (or was missed), and nobody should be emailed.
+	const [current] = await db()`select s.slot_date::text as slot_date, s.start_time from tour_holds h left join tour_slots s on s.id = h.slot_id
+		where h.id = ${id} and h.family_id = ${familyId} and h.status <> 'cancelled'`;
+	if (!current || (current.slot_date && slotStarted(String(current.slot_date), String(current.start_time)))) return false;
 	const rows = await cancelHolds(db(), { id, familyId });
 	const row = rows[0];
 	if (!row) return false;
-	let when = String(row.other_time ?? '');
-	if (row.slot_id) {
-		const slots = await db()`select slot_date::text as slot_date, start_time, end_time from tour_slots where id = ${row.slot_id}`;
-		if (slots[0]) when = formatTourWhen(String(slots[0].slot_date), String(slots[0].start_time), String(slots[0].end_time));
-	}
+	const when = row.slot_date ? formatTourWhen(String(row.slot_date), String(row.start_time), String(row.end_time)) : String(row.other_time ?? '');
+	const interview = row.slot_type === 'interview';
+	const what = interview ? 'interview' : 'tour';
 	const inbox = await routeEmail(familyId, 'tours', String(row.email));
-	await notifyStaff(`${row.family_name} cancelled their tour${when ? ` (${when})` : ''}`, `${row.family_name} (${row.email}) cancelled ${when || 'their tour request'}.`, { except: [inbox, String(row.email)] });
-	await sendTemplate('tour.cancelled', inbox, { name: String(row.family_name), when: when ? `for ${when}` : '', link: `${portalOrigin()}/tour` });
+	await notifyStaff(`${row.family_name} cancelled their ${what}${when ? ` (${when})` : ''}`, `${row.family_name} (${row.email}) cancelled ${when || `their ${what} request`}.`, { except: [inbox, String(row.email)] });
+	if (interview) await sendTemplate('interview.cancelled', inbox, { name: String(row.family_name), when: when ? `on ${when}` : '', link: `${portalOrigin()}/applications` });
+	else await sendTemplate('tour.cancelled', inbox, { name: String(row.family_name), when: when ? `for ${when}` : '', link: `${portalOrigin()}/tour` });
 	return true;
 }
 

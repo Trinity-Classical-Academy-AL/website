@@ -21,6 +21,11 @@ export const CLASSREACH_URL =
 /** TCA Portal. Email links use PORTAL_ORIGIN and should match this host. */
 export const PORTAL_URL = 'https://portal.trinityclassical.academy';
 
+/** Public RSVP for the current Information & Enrollment Night (same event and
+ *  URL the website banner uses; id is packages/school INFO_NIGHT_ID). */
+export const INFO_NIGHT_RSVP_URL =
+	`${PORTAL_URL}/rsvp/ec99c6a0-30da-4b66-8ccb-777c05360f4b`;
+
 /** Create an account, then land on Request a tour. */
 export const PORTAL_TOUR_SIGNUP = `${PORTAL_URL}/signup?next=tour`;
 

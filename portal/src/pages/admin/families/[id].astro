@@ -24,7 +24,7 @@ const family = Astro.locals.family;
 if (!family) return Astro.redirect('/');
 const page = await loadFamily(Astro, family);
 if (page instanceof Response) return page;
-const { guardians, subject, householdName, displayName, self, csrf, error, students, emails, kids, tours, requests, directory, focus, feed, step, toast, contactedLabel, confirmingEnroll } = page;
+const { guardians, subject, householdName, displayName, self, csrf, error, students, emails, kids, tours, requests, directory, focus, feed, step, toast, contactedLabel, confirmingEnroll, activity } = page;
 const enrolled = subject.roles.includes('guardian');
 const cap = (text: string) => text ? text[0].toUpperCase() + text.slice(1) : text;
 const channel = (row: IncomingRow) => row.externalSource === 'formaloo' ? 'Formaloo'
@@ -34,6 +34,7 @@ const tourTone = (status: string) => status === 'confirmed' ? 'b-green' : status
 // One timeline, newest first: inquiries, tours, list sign-ups, account creation.
 const ICONS: Record<string, string> = { inquiry: 'message', interview: 'application', visit: 'map-pin', teaching: 'student', newsletter: 'announcement', other: 'message' };
 const short = (iso: string) => incomingDate(iso);
+const ACTIVITY_ICONS = { rsvp: 'calendar', tour: 'map-pin', interview: 'application', request: 'clock', form: 'document' } as const;
 const events: TimelineEntry[] = [
 	...(directory?.inquiries ?? []).map((row) => ({ at: row.createdAt, when: short(row.createdAt), icon: ICONS[row.contactType] ?? 'message', title: cap(row.contactType),
 		// Only a row that needs action gets a badge; the rest show their status when opened.
@@ -43,6 +44,8 @@ const events: TimelineEntry[] = [
 	...(directory?.applications ?? []).map((app) => ({ at: app.submittedAt, when: short(app.submittedAt), icon: 'application', title: `${app.schoolYear} application`,
 		preview: app.children.map((kid) => kid.name).join(', '), badge: { text: applicationStatusLabel(app.status), tone: ['approved', 'application_submitted', 'accepted'].includes(app.status) ? 'b-green' : 'b-gray' } })),
 	...(directory?.updates ?? []).map((row) => ({ at: row.createdAt, when: short(row.createdAt), icon: 'announcement', title: 'Joined the updates list', preview: row.source || 'Website' })),
+	// RSVPs, tour and interview bookings, tour-time requests and submitted forms, each with its current state.
+	...activity.map((row) => ({ at: row.at, when: short(row.at), icon: ACTIVITY_ICONS[row.kind], title: row.title, preview: row.preview, badge: row.badge })),
 	{ at: subject.createdAt, when: short(subject.createdAt), icon: 'home', title: 'Created a portal account', preview: subject.emailVerifiedAt ? 'Verified email' : 'Email not verified' },
 ];
 ---

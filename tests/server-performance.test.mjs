@@ -152,7 +152,7 @@ databaseTest('family reads repair legacy accounts, preserve roles, and admin lis
 			assert.equal(prospects.some((f) => f.id === ids[0]), false);
 			assert.deepEqual(prospects.find((f) => f.id === ids[2]).children.map((c) => c.firstName), ['Second', 'First']);
 			assert.match(prospects.find((f) => f.id === ids[2]).tour, /^Booked /);
-			assert.equal(prospects.find((f) => f.id === ids[3]).tour, 'Time requested');
+			assert.equal(prospects.find((f) => f.id === ids[3]).tour, 'Time proposed', 'a proposed time waits on the family, not on staff');
 		});
 		const form = await saveSchoolForm({ title: 'Perf grade assignment', instructions: '', audience: 'grade', grade: '2', dueOn: '', questions: [{ id: randomUUID(), label: 'OK?', type: 'yesno', required: true }], publish: true });
 		assert.equal(form.ok, true);

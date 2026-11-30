@@ -25,7 +25,7 @@ export async function listProspectAccounts() {
 			coalesce((select jsonb_agg(jsonb_build_object('firstName', c.first_name, 'schoolYear', c.school_year)
 				order by c.position, c.first_name) from (select id, family_id, name as first_name, grade, school_year, position from children where kind = 'prospective') c where c.family_id = f.id), '[]'::jsonb) as children,
 			b.slot_date::text as slot_date, b.start_time, b.end_time, b.id as booking_id,
-			exists (select 1 from tour_holds h where h.family_id = f.id and h.kind = 'other' and h.status <> 'cancelled') as requested,
+			r.status as request_status, r.proposed_date::text as proposed_date, r.proposed_start, r.proposed_end,
 			exists (select 1 from enrollments e join children c on c.id = e.child_id where c.family_id = f.id and e.status = 'enrolled'
 				and e.school_year >= school_year_of((now() at time zone 'America/Chicago')::date)) as enrolled
 		from families f
@@ -35,6 +35,12 @@ export async function listProspectAccounts() {
 			where h.family_id = f.id and h.kind = 'slot' and h.status <> 'cancelled'
 			order by h.created_at desc limit 1
 		) b on true
+		-- The newest open request for another time: new/contacted wait on staff; proposed waits on the family.
+		left join lateral (
+			select h.status, h.proposed_date, h.proposed_start, h.proposed_end from tour_holds h
+			where h.family_id = f.id and h.kind = 'other' and h.status <> 'cancelled'
+			order by h.created_at desc limit 1
+		) r on true
 		where ('prospect' = any(f.roles) or not (f.roles && array['prospect', 'guardian', 'admin']::text[]))
 			and not ('guardian' = any(f.roles)) and f.merged_into_id is null
 		order by f.created_at desc
@@ -44,7 +50,7 @@ export async function listProspectAccounts() {
 		createdAt: new Date(row.created_at).toISOString(),
 		children: row.children as Array<{ firstName: string; schoolYear: string }>,
 		// A deleted slot leaves an active hold with an empty formatted time, as before.
-		tour: row.booking_id ? `Booked ${row.slot_date ? formatTourWhen(String(row.slot_date), String(row.start_time), String(row.end_time)) : ''}` : row.requested ? 'Time requested' : 'None',
+		tour: row.booking_id ? `Booked ${row.slot_date ? formatTourWhen(String(row.slot_date), String(row.start_time), String(row.end_time)) : ''}` : requestLabel(row) || 'None',
 	}));
 }
 
@@ -53,6 +59,13 @@ export async function listProspectAccounts() {
  * combined Families directory. Staff-only accounts (admin without prospect or
  * guardian) are left out.
  */
+/** An open request for another tour time: "Time requested" (staff to propose) or "Time proposed: …" (family to accept). */
+function requestLabel(row: Record<string, unknown>): string {
+	if (!row.request_status) return '';
+	if (row.request_status !== 'proposed') return 'Time requested';
+	return row.proposed_date ? `Time proposed: ${formatTourWhen(String(row.proposed_date), String(row.proposed_start || '00:00'), String(row.proposed_end || row.proposed_start || '00:00'))}` : 'Time proposed';
+}
+
 export async function listFamilyAccounts() {
 	await dbReady();
 	const rows = await db()`
@@ -61,7 +74,7 @@ export async function listFamilyAccounts() {
 			coalesce((select array_agg(c.first_name order by c.position, c.first_name) from (select id, family_id, name as first_name, grade, school_year, position from children where kind = 'prospective') c where c.family_id = f.id), '{}') as children,
 			coalesce((select array_agg(s.name order by s.name) from (select id, family_id, name, grade, teacher from children where kind = 'student') s where s.family_id = f.id), '{}') as students,
 			b.slot_date::text as slot_date, b.start_time, b.end_time, b.id as booking_id,
-			exists (select 1 from tour_holds h where h.family_id = f.id and h.kind = 'other' and h.status <> 'cancelled') as requested
+			r.status as request_status, r.proposed_date::text as proposed_date, r.proposed_start, r.proposed_end
 		from families f
 		left join lateral (
 			select h.id, s.slot_date, s.start_time, s.end_time
@@ -69,6 +82,12 @@ export async function listFamilyAccounts() {
 			where h.family_id = f.id and h.kind = 'slot' and h.status <> 'cancelled'
 			order by h.created_at desc limit 1
 		) b on true
+		-- The newest open request for another time: new/contacted wait on staff; proposed waits on the family.
+		left join lateral (
+			select h.status, h.proposed_date, h.proposed_start, h.proposed_end from tour_holds h
+			where h.family_id = f.id and h.kind = 'other' and h.status <> 'cancelled'
+			order by h.created_at desc limit 1
+		) r on true
 		where f.merged_into_id is null and ('prospect' = any(f.roles) or 'guardian' = any(f.roles) or not (f.roles && array['admin', 'staff']::text[]))
 		order by f.created_at desc
 	`;
@@ -80,7 +99,7 @@ export async function listFamilyAccounts() {
 			createdAt: new Date(row.created_at).toISOString(),
 			lastSignInAt: row.last_sign_in_at ? new Date(row.last_sign_in_at).toISOString() : null,
 			children: [...(row.students as string[]), ...(row.children as string[])].filter((name, index, all) => name && all.indexOf(name) === index),
-			tour: row.booking_id ? (row.slot_date ? `Booked ${formatTourWhen(String(row.slot_date), String(row.start_time), String(row.end_time))}` : 'Booked') : row.requested ? 'Time requested' : '',
+			tour: row.booking_id ? (row.slot_date ? `Booked ${formatTourWhen(String(row.slot_date), String(row.start_time), String(row.end_time))}` : 'Booked') : requestLabel(row),
 			tourDate: row.slot_date ? String(row.slot_date) : null,
 			/** Has a child enrolled for this school year or later. */
 			enrolled: Boolean(row.enrolled),

@@ -2,7 +2,7 @@ import type { AstroGlobal } from 'astro';
 import { runActions, redirectOnSuccess, toastFrom } from '../actions.ts';
 import { csrfToken } from '../security.ts';
 import {
-	addFamilyNote, addGuardianEmail, addIncomingNote, answerJoinRequest, familyTourView, listJoinRequests, getFamily, grantRoles, incomingDate, listFamilyAccounts,
+	addFamilyNote, addGuardianEmail, familyTimeline, addIncomingNote, answerJoinRequest, familyTourView, listJoinRequests, getFamily, grantRoles, incomingDate, listFamilyAccounts,
 	listIncoming, listProspectChildren, listApplications, listGuardians, listSignInEmails, listStudents, listUpdateSignups, markContacted, readHouseholdName, 
 	removeStudent, saveHouseholdName, saveStudent,
 } from '@tca/school';
@@ -60,9 +60,9 @@ export async function loadFamily(Astro: AstroGlobal, family: NonNullable<AstroGl
 	});
 	if ('redirect' in actionResult) return Astro.redirect(actionResult.redirect, actionResult.status);
 
-	const [students, emails, kids, tours, requests, accounts, inquiries, signups, householdName] = await Promise.all([
+	const [students, emails, kids, tours, requests, accounts, inquiries, signups, householdName, activity] = await Promise.all([
 		listStudents(subject.id), listSignInEmails(subject.id), listProspectChildren(subject.id), familyTourView(subject.id),
-		listJoinRequests(subject.id), listFamilyAccounts(), listIncoming(), listUpdateSignups(), readHouseholdName(subject.id),
+		listJoinRequests(subject.id), listFamilyAccounts(), listIncoming(), listUpdateSignups(), readHouseholdName(subject.id), familyTimeline(subject.id),
 	]);
 	const guardians = await listGuardians(subject.id);
 	// The same grouping as the Families list, so stage and follow-up always agree.
@@ -80,7 +80,7 @@ export async function loadFamily(Astro: AstroGlobal, family: NonNullable<AstroGl
 		enrolled: () => `${subject.name || 'This family'} is enrolled. Add students below.`,
 	});
 	return {
-		subject, householdName, displayName: householdName || subject.name || subject.email, self, csrf, error: actionResult.error, by, students, emails, guardians, kids, tours, requests, directory, focus, feed, step,
+		subject, householdName, displayName: householdName || subject.name || subject.email, self, csrf, error: actionResult.error, by, students, emails, guardians, kids, tours, requests, directory, focus, feed, step, activity,
 		grades, sheet, editing, editFirst, editRest, toast,
 		confirmingEnroll: Astro.url.searchParams.get('enroll') === '1',
 		contactedLabel: `${by} · ${incomingDate(new Date().toISOString())}`,

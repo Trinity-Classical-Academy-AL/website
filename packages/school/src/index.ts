@@ -188,3 +188,4 @@ export * from './hiring.ts';
 export * from './places.ts';
 export * from './event-series.ts';
 export { CAMPUS } from './campus.ts';
+export { familyTimeline, type FamilyTimelineRow } from './family-timeline.ts';

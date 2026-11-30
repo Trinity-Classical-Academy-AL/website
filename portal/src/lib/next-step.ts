@@ -117,6 +117,13 @@ export function nextStep(row: DirectoryFamily, interview: { date: string; when: 
 		primary: { kind: 'link', label: 'Propose a time', href: '/admin/calendar/rsvps' },
 	};
 
+	// We already proposed a time: the family accepts it on the Tour page (or writes back). Nothing for staff to do.
+	if (row.tour.startsWith('Time proposed')) return {
+		key: 'waiting', tone: 'wait',
+		title: row.tour === 'Time proposed' ? 'Tour time proposed' : `Tour time proposed: ${row.tour.replace(/^Time proposed:\s*/, '')}`,
+		detail: 'We suggested a time. Waiting for them to accept it in the portal or reply.',
+	};
+
 	if (open.length) {
 		const newest = open[0];
 		return {

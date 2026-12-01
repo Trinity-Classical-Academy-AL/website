@@ -160,7 +160,7 @@ export { inquiryAutoReply, inquiryAutoReplyEnabled, nextInquiryEvent, sendInquir
 export { CHILD_FIELDS, INTERVIEW_ANSWERS, INTERVIEW_STATEMENTS, interviewInput, inquiryDetailsText } from './interview.ts';
 
 export { chicagoToday, WEEKDAYS, materializeSeriesOccurrences, listSeries, listSeriesOccurrences, nextSeriesDates, seriesHits, saveSeries, skipSeriesDate, restoreSeriesDate, deleteSeries, detachSeriesOccurrence, splitSeries, deleteSeriesFrom, bookingWindowEnd } from './scheduling/schedule-series.ts';
-export { TOUR_NOTE, publishedTourSummary, websiteTourSlots } from './tours/website.ts';
+export { TOUR_NOTE, FALLBACK_TOUR_TIME, defaultTourTime, publishedTourSummary, tourTimeFrom, websiteTourSlots } from './tours/website.ts';
 export { skipTourSeriesDate, deleteTourSeries, deleteTourSeriesFrom } from './tours/slots.ts';
 
 export { CHICAGO, parseUsDate, formatUsDate, parseClock, longDate, shortDate, formatLongDate, formatMonthDay, formatTimeRange, formatBannerWhen, isIsoDate, isHhmm, addDays, shortCalendarLabel, shortDateWithoutYear, receivedLabel, getFlyerExpirationTime, isFlyerExpired } from './time.ts';

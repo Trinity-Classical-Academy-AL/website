@@ -14,6 +14,7 @@ import { cleanGrades, clip } from '../contact-input.ts';
 import { formatTourWhen } from './model.ts';
 import { slotStarted } from '../time.ts';
 import type { SlotFields } from './slots.ts';
+import { defaultTourTime } from './website.ts';
 
 export async function requestOtherTourTime(input: {
 	familyId: string;
@@ -51,35 +52,87 @@ export async function requestOtherTourTime(input: {
 	return { ok: true };
 }
 
-export type OpenTourRequest = {
-	id: string; familyId: string; name: string; email: string; phone: string; headCount: number; note: string;
-	otherTime: string; createdAt: string; status: 'new' | 'contacted' | 'proposed';
-	/** The time staff proposed (YYYY-MM-DD, HH:MM), when status is 'proposed'. */
-	proposed: { date: string; start: string; end: string; when: string } | null;
+type TourTime = { date: string; start: string; end: string; when: string };
+const tourTime = (date: unknown, start: unknown, end: unknown): TourTime => {
+	const time = { date: String(date), start: String(start || '').slice(0, 5), end: String(end || start || '').slice(0, 5), when: '' };
+	return { ...time, when: formatTourWhen(time.date, time.start || '00:00', time.end || time.start || '00:00') };
 };
 
-/** One request for another tour time that staff can still answer: needs a time, or a time is proposed and not yet accepted. */
+export type OpenTourRequest = {
+	id: string; familyId: string; name: string; email: string; phone: string; headCount: number; note: string;
+	otherTime: string; createdAt: string; status: 'new' | 'contacted' | 'proposed' | 'confirmed' | 'cancelled';
+	/** request: needs a time; proposed: waiting on the family; booked: an upcoming tour; cancelled: an upcoming tour that was cancelled. */
+	state: TourState;
+	/** The time staff proposed (YYYY-MM-DD, HH:MM), when status is 'proposed'. */
+	proposed: TourTime | null;
+	/** The booked time: the upcoming tour, or the one that was cancelled. */
+	booked: TourTime | null;
+	/** Where the form starts: this tour's proposed or booked time, else the usual tour time (defaultTourTime). */
+	time: { start: string; end: string };
+};
+type TourState = 'request' | 'proposed' | 'booked' | 'cancelled';
+
+/**
+ * One family tour, with what staff can still do to it, or null. Campus tours and
+ * requested (private) tours only: open houses, info nights and interviews are fixed
+ * times, and a tour that has started is history. A cancelled tour can be set up
+ * again while its time hasn't come and the family has no other tour.
+ */
+async function findTour(sql: Sql, id: string, lock = false) {
+	if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+	const [row] = await sql`
+		select h.id, h.family_id, h.kind, h.status, h.family_name, h.email, h.phone, h.head_count, h.grades, h.note, h.other_time, h.created_at, h.slot_id,
+			h.proposed_date::text as proposed_date, h.proposed_start, h.proposed_end,
+			s.slot_date::text as slot_date, s.start_time, s.end_time, s.slot_type,
+			exists (select 1 from tour_holds o left join tour_slots t on t.id = o.slot_id
+				where o.family_id = h.family_id and o.id <> h.id and o.status <> 'cancelled' and coalesce(t.slot_type, 'tour') <> 'interview'
+					and (o.kind = 'other' or t.slot_date >= ${chicagoToday()}::date)) as has_other
+		from tour_holds h left join tour_slots s on s.id = h.slot_id
+		where h.id = ${id} ${lock ? sql`for update of h` : sql``}
+	`;
+	const state = row ? tourState(row) : null;
+	return row && state ? { row, state } : null;
+}
+
+function tourState(row: Record<string, unknown>): TourState | null {
+	if (row.slot_type && row.slot_type !== 'tour' && row.slot_type !== 'private_tour') return null;
+	if (row.status !== 'cancelled') {
+		if (row.kind === 'other') return row.status === 'proposed' ? 'proposed' : 'request';
+		return row.slot_date && !slotStarted(String(row.slot_date), String(row.start_time)) ? 'booked' : null;
+	}
+	const [date, start] = row.slot_date ? [row.slot_date, row.start_time] : [row.proposed_date, row.proposed_start || '23:59'];
+	return date && !row.has_other && !slotStarted(String(date), String(start)) ? 'cancelled' : null;
+}
+
+/** A family's tour that staff can still answer, change, book, cancel or set up again (see findTour). */
 export async function getTourRequest(id: string): Promise<OpenTourRequest | null> {
 	await dbReady();
-	if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
-	const [row] = await db()`
-		select id, family_id, family_name, email, phone, head_count, note, other_time, created_at, status,
-			proposed_date::text as proposed_date, proposed_start, proposed_end
-		from tour_holds where id = ${id} and kind = 'other' and status in ('new', 'contacted', 'proposed')
-	`;
-	if (!row) return null;
-	const proposed = row.status === 'proposed' && row.proposed_date
-		? { date: String(row.proposed_date), start: String(row.proposed_start || '').slice(0, 5), end: String(row.proposed_end || '').slice(0, 5), when: '' }
-		: null;
-	if (proposed) proposed.when = formatTourWhen(proposed.date, proposed.start, proposed.end);
+	const found = await findTour(db(), id);
+	if (!found) return null;
+	const { row, state } = found;
+	const proposed = state === 'proposed' && row.proposed_date ? tourTime(row.proposed_date, row.proposed_start, row.proposed_end) : null;
+	const booked = row.slot_date ? tourTime(row.slot_date, row.start_time, row.end_time)
+		: state === 'cancelled' && row.proposed_date ? tourTime(row.proposed_date, row.proposed_start, row.proposed_end) : null;
+	const current = proposed ?? booked;
 	return {
 		id: String(row.id), familyId: String(row.family_id ?? ''), name: String(row.family_name || row.email), email: String(row.email), phone: String(row.phone ?? ''),
 		headCount: Number(row.head_count ?? 1), note: String(row.note ?? ''), otherTime: String(row.other_time ?? ''),
 		createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at ?? ''),
-		status: String(row.status) as OpenTourRequest['status'], proposed,
+		status: String(row.status) as OpenTourRequest['status'], state,
+		proposed, booked,
+		time: current ? { start: current.start, end: current.end } : await defaultTourTime(),
 	};
 }
 
+/** Returned from a transaction to roll it back with this result. */
+class Rollback { result: { ok: false; error: string }; constructor(result: { ok: false; error: string }) { this.result = result; } }
+
+/**
+ * Staff set a family's tour time: propose it (the family accepts it on /tour) or
+ * book it now. Works on a request, a proposed time, a booked tour (it moves) and
+ * a cancelled one (set up again). A booked tour leaves its old time first, so its
+ * seat is free; a private time nobody holds any more is removed. One family email.
+ */
 export async function replyToTourRequest(input: {
 	id: string;
 	date: string;
@@ -94,23 +147,37 @@ export async function replyToTourRequest(input: {
 	if (!/^\d{2}:\d{2}$/.test(input.start) || !/^\d{2}:\d{2}$/.test(input.end) || input.start >= input.end) fields.end = 'End must be after start.';
 	else if (!fields.date && slotStarted(input.date, input.start)) fields.date = 'That time has already passed. Choose a later one.';
 	if (Object.keys(fields).length) return { ok: false, error: fieldErrorMessage(fields, { plural: true }), fields };
-	const rows = await db()`select id, family_id, family_name, email, phone, head_count, grades, note from tour_holds where id = ${input.id} and kind = 'other' and status <> 'cancelled'`;
-	const hold = rows[0];
-	if (!hold) return { ok: false, error: 'That request is no longer open.' };
-	const when = formatTourWhen(input.date, input.start, input.end);
 	const message = input.message.trim().slice(0, 1000);
-	if (input.mode === 'proposed') {
-		await db()`
-			update tour_holds
-			set status = 'proposed', proposed_date = ${input.date}::date, proposed_start = ${input.start}, proposed_end = ${input.end}, reply_message = ${message}
-			where id = ${input.id}
-		`;
-		await sendTemplate('tour.proposed', await routeEmail(String(hold.family_id), 'tours', String(hold.email)), { name: String(hold.family_name), when, message, link: `${portalOrigin()}/tour` });
-		return { ok: true };
-	}
-	const confirmed = await confirmRequestedTime({ id: input.id, party: requestParty(hold), date: input.date, start: input.start, end: input.end, message });
-	if (!confirmed.ok) return confirmed;
-	await sendTemplate('tour.confirmed', await routeEmail(String(hold.family_id), 'tours', String(hold.email)), { name: String(hold.family_name), when, message, campus: CAMPUS });
+	const gone = { ok: false as const, error: 'That request is no longer open.' };
+	const saved = await db().begin(async (tx) => {
+		const sql = tx as unknown as Sql;
+		// Same lock order as accepting a proposal: the time, then the family, then the row.
+		await sql`select pg_advisory_xact_lock(hashtext(${`tour-time:${input.date}:${input.start}:${input.end}`}))`;
+		const [owner] = /^[0-9a-f-]{36}$/i.test(input.id) ? [...await sql`select family_id from tour_holds where id = ${input.id}`] : [];
+		if (!owner) return gone;
+		await sql`select pg_advisory_xact_lock(hashtext(${'family:' + String(owner.family_id)}))`;
+		const found = await findTour(sql, input.id, true);
+		if (!found) return gone;
+		const { row: hold } = found;
+		// Off the old time (its seat frees up): the tour is a request again until it's proposed or booked below.
+		if (input.mode === 'proposed') {
+			await sql`update tour_holds set kind = 'other', slot_id = null, status = 'proposed',
+				proposed_date = ${input.date}::date, proposed_start = ${input.start}, proposed_end = ${input.end}, reply_message = ${message}
+				where id = ${input.id}`;
+		} else {
+			await sql`update tour_holds set kind = 'other', slot_id = null, status = 'contacted' where id = ${input.id}`;
+			const confirmed = await confirmRequestedTime(sql, { id: input.id, party: requestParty(hold), date: input.date, start: input.start, end: input.end, message });
+			if (!confirmed.ok) throw new Rollback(confirmed);
+		}
+		if (hold.slot_id) await sql`delete from tour_slots where id = ${hold.slot_id} and slot_type = 'private_tour' and not exists (select 1 from tour_holds where slot_id = ${hold.slot_id})`;
+		return { ok: true as const, hold };
+	}).catch((error) => { if (error instanceof Rollback) return error.result; throw error; });
+	if (!saved.ok) return saved;
+	const { hold } = saved;
+	const inbox = await routeEmail(String(hold.family_id), 'tours', String(hold.email));
+	const when = formatTourWhen(input.date, input.start, input.end);
+	if (input.mode === 'proposed') await sendTemplate('tour.proposed', inbox, { name: String(hold.family_name), when, message, link: `${portalOrigin()}/tour` });
+	else await sendTemplate('tour.confirmed', inbox, { name: String(hold.family_name), when, message, campus: CAMPUS });
 	return { ok: true };
 }
 
@@ -132,26 +199,31 @@ export async function acceptProposedHold(id: string, familyId: string): Promise<
 	`;
 	const hold = rows[0];
 	if (!hold?.proposed_date) return { ok: false, error: 'That proposal is no longer open.' };
-	return confirmRequestedTime({ id, party: requestParty(hold), date: String(hold.proposed_date), start: String(hold.proposed_start), end: String(hold.proposed_end) });
+	const time = { id, party: requestParty(hold), date: String(hold.proposed_date), start: String(hold.proposed_start), end: String(hold.proposed_end) };
+	if (slotStarted(time.date, time.start)) return { ok: false, error: 'That time has already passed. Ask the school for another.' };
+	// A refused time leaves nothing behind (no empty private time).
+	return await db().begin(async (tx) => {
+		const confirmed = await confirmRequestedTime(tx as unknown as Sql, time);
+		if (!confirmed.ok) throw new Rollback(confirmed);
+		return confirmed;
+	}).catch((error) => { if (error instanceof Rollback) return error.result; throw error; });
 }
 
-/** Replies and accepted proposals obey the same slot lock and capacity as bookings. */
-async function confirmRequestedTime(input: { id: string; party: ReservationParty; date: string; start: string; end: string; message?: string }): Promise<Result> {
-	if (slotStarted(input.date, input.start)) return { ok: false, error: 'That time has already passed. Ask the school for another.' };
-	return await db().begin(async tx => {
-		// Serialize creation at a requested time; a rule may also occupy the unique time key.
-		await tx`select pg_advisory_xact_lock(hashtext(${`tour-time:${input.date}:${input.start}:${input.end}`}))`;
-		// The family's own time: a private tour, never published or open to other families.
-		// (If an open tour already sits at that exact time, the family joins it instead.)
-		await tx`insert into tour_slots (id, slot_date, start_time, end_time, capacity, capacity_unit, slot_type, published)
-			values (${randomUUID()}, ${input.date}::date, ${input.start}, ${input.end}, 1, 'families', 'private_tour', false)
-			on conflict (slot_date, start_time, end_time) do nothing`;
-		const [found] = await tx`select id from tour_slots where slot_date = ${input.date}::date and start_time = ${input.start} and end_time = ${input.end}`;
-		if (!found) return { ok: false as const, error: 'That time is already gone.' };
-		const slotId = String(found.id);
-		const result = await reserve(tx as unknown as Sql, { slotId, party: input.party, today: chicagoToday(), source: { kind: 'confirmation', holdId: input.id, message: input.message } });
-		return result.ok ? { ok: true as const } : result;
-	});
+/** Replies and accepted proposals obey the same slot lock and capacity as bookings. Caller owns the transaction. */
+async function confirmRequestedTime(tx: Sql, input: { id: string; party: ReservationParty; date: string; start: string; end: string; message?: string }): Promise<Result> {
+	// Serialize creation at a requested time; a rule may also occupy the unique time key.
+	await tx`select pg_advisory_xact_lock(hashtext(${`tour-time:${input.date}:${input.start}:${input.end}`}))`;
+	// The family's own time: a private tour, never published or open to other families.
+	// (If an open tour already sits at that exact time, the family joins it instead.)
+	await tx`insert into tour_slots (id, slot_date, start_time, end_time, capacity, capacity_unit, slot_type, published)
+		values (${randomUUID()}, ${input.date}::date, ${input.start}, ${input.end}, 1, 'families', 'private_tour', false)
+		on conflict (slot_date, start_time, end_time) do nothing`;
+	const [found] = await tx`select id, slot_type from tour_slots where slot_date = ${input.date}::date and start_time = ${input.start} and end_time = ${input.end}`;
+	if (!found) return { ok: false, error: 'That time is already gone.' };
+	// Never into an interview, open house or info night that happens to share the time.
+	if (found.slot_type !== 'tour' && found.slot_type !== 'private_tour') return { ok: false, error: 'Another event already uses that exact time. Choose a different time.' };
+	const result = await reserve(tx, { slotId: String(found.id), party: input.party, today: chicagoToday(), source: { kind: 'confirmation', holdId: input.id, message: input.message } });
+	return result.ok ? { ok: true } : result;
 }
 
 function requestParty(hold: Record<string, unknown>): ReservationParty {

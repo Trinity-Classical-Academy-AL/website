@@ -269,8 +269,8 @@ export async function loadFamilyDirectory(Astro: AstroGlobal, family: NonNullabl
 	const focus = selected?.inquiries.find((row) => row.status === 'new') ?? selected?.inquiries[0] ?? null;
 	const feed = selected ? await familyFeed(selected) : [];
 	// "Propose a time" / "Change time" on the family's next step opens their tour request in place of the sheet.
-	const tourRequestId = params.get('tour') === '1' ? selected?.account?.tourRequestId : null;
-	const tourRequest = tourRequestId ? await getTourRequest(tourRequestId) : null;
+	const tourId = params.get('tour') === '1' ? selected?.account?.tourId : null;
+	const tourRequest = tourId ? await getTourRequest(tourId) : null;
 	const href = (changes: Record<string, string>) => {
 		const url = new URL(base);
 		for (const [key, value] of Object.entries(changes)) value ? url.searchParams.set(key, value) : url.searchParams.delete(key);

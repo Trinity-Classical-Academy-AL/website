@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { chromium } from 'playwright';
-import { db, listSeries, listTourSlotSummary } from '@tca/school';
+import { db, defaultTourTime, listSeries, listTourSlotSummary } from '@tca/school';
 const base = process.env.PORTAL_E2E_URL || 'http://127.0.0.1:4323';
 const seed = JSON.parse(readFileSync('/tmp/tca-e2e-seed.json', 'utf8'));
 const rule = (await listSeries())[0], slot = (await listTourSlotSummary()).find(s => !s.seriesId);
@@ -66,11 +66,63 @@ try {
     await sheet().locator('.next-step').getByText('Tour booked: Saturday, January 13, 2029',{exact:false}).waitFor();
     const [booked]=await db()`select h.kind, h.status, s.slot_date::text as date, s.start_time from tour_holds h join tour_slots s on s.id=h.slot_id where h.id=${hold}`;
     assert.deepEqual({...booked},{kind:'slot',status:'confirmed',date:'2029-01-13',start_time:'08:00'});
+    // Booked, they wrote again asking for the next week: move the booked tour from the same card.
+    const changeTime=()=>sheet().locator('.next-step').getByRole('link',{name:'Change time',exact:true}).click();
+    const privateAt=date=>db()`select id from tour_slots where slot_date=${date} and slot_type='private_tour'`;
+    await changeTime();
+    await sheet().getByText('Booked',{exact:true}).waitFor();
+    assert.equal(await sheet().locator('[name=date]').inputValue(),'2029-01-13','starts from the booked time');
+    await sheet().getByText('Cancel tour frees the time and sends no email',{exact:false}).waitFor();
+    await sheet().locator('[name=date]').fill('2029-01-20');
+    await sheet().getByRole('button',{name:'Move tour',exact:true}).click();
+    await page.getByText('Tour moved. They were emailed the new time.',{exact:true}).waitFor();
+    await sheet().locator('.next-step').getByText('Tour booked: Saturday, January 20, 2029',{exact:false}).waitFor();
+    assert.equal((await privateAt('2029-01-13')).length,0,'the old time is released');
+    const [movedTour]=await db()`select h.kind, h.status, s.slot_date::text as date from tour_holds h join tour_slots s on s.id=h.slot_id where h.id=${hold}`;
+    assert.deepEqual({...movedTour},{kind:'slot',status:'confirmed',date:'2029-01-20'});
+    // Or send it back to them as a proposal: the booked time is freed until they accept.
+    await changeTime();
+    await sheet().locator('[name=date]').fill('2029-01-27');
+    await sheet().getByRole('button',{name:'Propose new time',exact:true}).click();
+    await page.getByText('Time proposed. They were emailed it to accept.',{exact:true}).waitFor();
+    await sheet().locator('.next-step').getByText('Tour time proposed: Saturday, January 27, 2029',{exact:false}).waitFor();
+    assert.equal((await privateAt('2029-01-20')).length,0);
+    const [reproposed]=await db()`select kind, status, slot_id, proposed_date::text as date from tour_holds where id=${hold}`;
+    assert.deepEqual({...reproposed},{kind:'other',status:'proposed',slot_id:null,date:'2029-01-27'});
+    await changeTime();
+    await sheet().getByRole('button',{name:'Book it',exact:true}).click();
+    await page.getByText('Tour booked. They were emailed the confirmation.',{exact:true}).waitFor();
+    // Calendar → RSVPs: the booked tour opens the same sheet.
+    await page.goto(`${base}/admin/calendar/rsvps?kind=booking&q=${encodeURIComponent(megan.name)}`,{waitUntil:'networkidle'});
+    await page.locator('tr:visible',{hasText:megan.name}).getByText('Confirmed',{exact:true}).click();
+    await sheet().getByRole('button',{name:'Move tour',exact:true}).waitFor();
+    assert.equal(await sheet().locator('[name=date]').inputValue(),'2029-01-27');
+    // The family's page: cancel it (a confirmation says no email goes out), then set it up again.
+    await page.goto(`${base}/admin/families/${megan.id}`,{waitUntil:'networkidle'});
+    await page.locator('.next-step:visible').getByRole('link',{name:'Change time',exact:true}).click();
+    await sheet().getByRole('button',{name:'Cancel tour',exact:true}).click();
+    const confirmCancel=page.getByRole('alertdialog'); await confirmCancel.getByText('No email is sent',{exact:false}).waitFor();
+    await confirmCancel.getByRole('button',{name:'Cancel tour',exact:true}).click();
+    await page.getByText('Tour cancelled. No email was sent.',{exact:true}).waitFor();
+    assert.equal((await db()`select status from tour_holds where id=${hold}`)[0].status,'cancelled');
+    const again=page.locator('.next-step:visible');
+    await again.getByText('Tour cancelled: Saturday, January 27, 2029',{exact:false}).waitFor();
+    await again.getByRole('link',{name:'Propose a time',exact:true}).click();
+    await sheet().getByText('Cancelled',{exact:true}).waitFor();
+    assert.equal(await sheet().getByRole('button',{name:'Cancel tour',exact:true}).count(),0);
+    await sheet().locator('[name=date]').fill('2029-02-03');
+    await sheet().getByRole('button',{name:'Propose time',exact:true}).click();
+    await page.getByText('Time proposed. They were emailed it to accept.',{exact:true}).waitFor();
+    await page.locator('.next-step:visible').getByText('Tour time proposed: Saturday, February 3, 2029',{exact:false}).waitFor();
+    assert.equal((await privateAt('2029-01-27')).length,0,'no private time left behind');
     // The full family page answers a new request the same way.
     await page.goto(`${base}/admin/families/${other.id}`,{waitUntil:'networkidle'});
     await page.locator('.next-step:visible').getByRole('link',{name:'Propose a time',exact:true}).click();
     await sheet().getByRole('button',{name:'Propose time',exact:true}).waitFor();
     assert.equal(await sheet().getByText('We proposed',{exact:true}).count(),0);
+    // A new request starts at the usual tour time (the active tour schedule's, else 9–10 AM).
+    const usual=await defaultTourTime();
+    assert.deepEqual([await sheet().locator('[name=start]').inputValue(),await sheet().locator('[name=end]').inputValue()],[usual.start,usual.end]);
     await sheet().locator('[name=date]').fill('2029-01-14');
     await sheet().getByRole('button',{name:'Propose time',exact:true}).click();
     await page.getByText('Time proposed. They were emailed it to accept.',{exact:true}).waitFor();
@@ -89,6 +141,7 @@ try {
    if(slots.length) await db()`delete from tour_slots where id = any(${slots}::uuid[])`;
    await db()`delete from family_emails where family_id in (${megan.id}, ${other.id})`;
    await db()`delete from families where id in (${megan.id}, ${other.id})`;
+   await db()`delete from tour_slots s where s.slot_type='private_tour' and s.slot_date between '2029-01-01' and '2029-02-28' and not exists (select 1 from tour_holds h where h.slot_id=s.id)`;
   }
  }
  for(const width of [1440,390]) {

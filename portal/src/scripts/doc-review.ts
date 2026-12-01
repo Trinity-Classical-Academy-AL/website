@@ -79,7 +79,7 @@ function bind(root: HTMLElement) {
 	const rail = root.querySelector<HTMLElement>('[data-sd-rail]');
 	const cardsBox = root.querySelector<HTMLElement>('[data-sd-cards]');
 	const cards = [...root.querySelectorAll<HTMLElement>('[data-sd-thread]')];
-	const composer = root.querySelector<HTMLFormElement>('[data-sd-composer]');
+	const composer = root.querySelector<HTMLElement>('[data-sd-composer]');
 	const float = root.querySelector<HTMLButtonElement>('[data-sd-float]');
 	const sectionOf = (id: string) => root.querySelector<HTMLElement>(`[data-sd-section="${CSS.escape(id)}"].sd-sec`);
 	const marks = new Map<string, HTMLElement[]>();
@@ -177,7 +177,7 @@ function bind(root: HTMLElement) {
 	function stepLabel() {
 		if (!stepN) return;
 		const list = open(), at = list.findIndex((card) => card.classList.contains('on'));
-		stepN.textContent = at >= 0 ? `${at + 1} of ${list.length}` : `${list.length}`;
+		stepN.textContent = at >= 0 ? `${at + 1} of ${list.length}` : '';
 	}
 	for (const button of root.querySelectorAll<HTMLButtonElement>('[data-sd-step]')) button.addEventListener('click', () => {
 		const list = open();
@@ -258,7 +258,7 @@ function bind(root: HTMLElement) {
 		source?.addEventListener('input', () => {
 			clearTimeout(timer);
 			timer = window.setTimeout(() => {
-				if (preview) preview.innerHTML = renderMarkdown(source.value) || '<p class="mute">Nothing written yet.</p>';
+				if (preview) preview.innerHTML = renderMarkdown(source.value) || '<p class="sd-empty">Nothing written yet.</p>';
 				if (diff && before) diff.innerHTML = diffHtml(before.value, source.value);
 				layout();
 			}, 120);
@@ -269,6 +269,13 @@ function bind(root: HTMLElement) {
 			for (const pane of editor.querySelectorAll<HTMLElement>('[data-sd-pane]')) pane.hidden = pane.dataset.sdPane !== tab.dataset.sdTab;
 			layout();
 		});
+	}
+
+	// Reply and comment boxes grow with their text; ⌘/Ctrl+Enter sends.
+	for (const box of root.querySelectorAll<HTMLTextAreaElement>('[data-sd-grow]')) {
+		const grow = () => { box.style.height = 'auto'; box.style.height = `${box.scrollHeight + 2}px`; };
+		box.addEventListener('input', () => { grow(); layout(); });
+		box.addEventListener('keydown', (event) => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && box.value.trim()) box.form?.requestSubmit(); });
 	}
 
 	layout();

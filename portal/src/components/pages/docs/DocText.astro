@@ -30,35 +30,34 @@ const editor = (section: DocSection | null) => review && edit ? { section, editi
 ---
 <article class="sd" data-sd-doc>
 	<header class="sd-top">
-		<p class="sd-org">Trinity Classical Academy</p>
 		<h1 class="sd-title">{title}</h1>
-		{meta.length > 0 && <p class="sd-meta">{meta.map((item, index) => <>{index > 0 && <span aria-hidden="true"> · </span>}{item}</>)}</p>}
+		{meta.length > 0 && <p class="sd-meta">{meta.join(' · ')}</p>}
 	</header>
 	{sections.length > 1 && <nav class="sd-toc" aria-label="Contents">
-		<p class="sd-k">Contents</p>
+		<h2 class="sd-k">Contents</h2>
 		<ol>{sections.map((section) => <li><a href={`#s-${section.slug}`} data-sd-jump={section.slug}>{section.title}</a></li>)}</ol>
 	</nav>}
 	{sections.map((section, index) => (
 		<section class="sd-sec" id={`s-${section.slug}`} data-sd-anchor={section.slug} data-sd-section={section.id}>
 			{review && editing(section.id) ? (
 				<Fragment>
-					<h2 class="sd-h" data-sd-head><span class="sd-n">{index + 1}</span>{section.title}</h2>
+					<h2 class="sd-h" data-sd-head><span class="sd-n">{index + 1}.</span>{section.title}</h2>
 					<SectionEditor {...editor(section)!} />
 				</Fragment>
 			) : (
 				<Fragment>
 					<div class="sd-hrow">
-						<h2 class="sd-h" data-sd-head><span class="sd-n">{index + 1}</span>{section.title}</h2>
-						{review && (review.changes.get(section.slug) || review.editable) && <div class="sd-tools">
-							{review.changes.get(section.slug) && <span class:list={['badge', review.changes.get(section.slug) === 'added' ? 'b-green' : 'b-gold']}>{CHANGE[review.changes.get(section.slug)!]}</span>}
-							{review.editable && <>
-								<a class="btn btn-s btn-sm" href={`${review.href({ edit: section.id })}#s-${section.slug}`}>Edit</a>
+						<h2 class="sd-h" data-sd-head><span class="sd-n">{index + 1}.</span>{section.title}</h2>
+						{review?.changes.get(section.slug) && <span class="sd-tag">{CHANGE[review.changes.get(section.slug)!]}</span>}
+						{review?.editable && <div class="sd-tools">
+							<>
+								<a class="sd-act" href={`${review.href({ edit: section.id })}#s-${section.slug}`}>Edit</a>
 								<form method="post" class="sd-move">
 									<input type="hidden" name="csrf" value={review.csrf} /><input type="hidden" name="action" value="move-section" /><input type="hidden" name="edition" value={review.editionId} /><input type="hidden" name="id" value={section.id} />
-									<button class="btn btn-g btn-sm" name="direction" value="up" aria-label={`Move ${section.title} up`} title="Move up" disabled={index === 0}>↑</button>
-									<button class="btn btn-g btn-sm" name="direction" value="down" aria-label={`Move ${section.title} down`} title="Move down" disabled={index === sections.length - 1}>↓</button>
+									<button class="sd-act sd-ic" name="direction" value="up" aria-label={`Move ${section.title} up`} title="Move up" disabled={index === 0}>↑</button>
+									<button class="sd-act sd-ic" name="direction" value="down" aria-label={`Move ${section.title} down`} title="Move down" disabled={index === sections.length - 1}>↓</button>
 								</form>
-							</>}
+							</>
 						</div>}
 					</div>
 					<div class="sd-body" data-sd-body set:html={renderMarkdown(section.body)} />
@@ -66,5 +65,5 @@ const editor = (section: DocSection | null) => review && edit ? { section, editi
 			)}
 		</section>
 	))}
-	{review?.edit?.sectionId === 'new' && <section class="sd-sec" id="s-new" data-sd-anchor="new"><h2 class="sd-h"><span class="sd-n">{sections.length + 1}</span>New section</h2><SectionEditor {...editor(null)!} /></section>}
+	{review?.edit?.sectionId === 'new' && <section class="sd-sec" id="s-new" data-sd-anchor="new"><h2 class="sd-h"><span class="sd-n">{sections.length + 1}.</span>New section</h2><SectionEditor {...editor(null)!} /></section>}
 </article>

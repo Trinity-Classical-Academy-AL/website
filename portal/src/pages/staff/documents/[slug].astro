@@ -7,7 +7,7 @@ import PortalLayout from '../../../layouts/PortalLayout.astro';
 import { RouteTabs } from '../../../components/RouteTabs.tsx';
 import DocText from '../../../components/pages/docs/DocText.astro';
 import CommentRail from '../../../components/pages/docs/CommentRail.astro';
-import { editionLabel, formatChicago } from '@tca/school';
+import { editionLabel } from '@tca/school';
 import { loadDocReview } from '../../../lib/pages/doc-review.ts';
 
 /**
@@ -22,41 +22,32 @@ const page = await loadDocReview(Astro, family);
 if (page instanceof Response) return page;
 const { csrf, admin, editable, doc, editions, edition, draft, published, sections, threads, counts, filter, changes, removed, href, edit, editingSection, confirm, toast, error, active, focus } = page;
 const STATUS = { draft: 'Draft', published: 'Published', archived: 'Archived' } as const;
-const meta = !edition ? [] : [
-	`${editionLabel(edition)} edition`,
-	edition.status === 'published' ? `Published ${formatChicago(edition.publishedAt, false)}` : edition.status === 'draft' ? 'Draft in review' : 'Archived',
-	doc.audience === 'staff' ? 'Staff only' : 'For families',
-];
 ---
 <PortalLayout title={`${doc.title} — TCA Portal`} current="/staff/documents" roles={family.roles} name={family.name} email={family.email}>
 	{toast && <Toast>{toast}</Toast>}
 	<PageHeader>
 		<div><a class="back" href="/staff/documents">Documents</a><h1>{doc.title}</h1></div>
 		<Fragment slot="actions">
+			{editable && <a class="btn btn-g btn-sm" href={href({ confirm: 'delete-draft' })}>Delete draft</a>}
 			{edition?.status === 'published' && <a class="btn btn-s btn-sm" href={`/documents/${doc.slug}`}>Reader view</a>}
 			{admin && !draft && <form method="post"><input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="start-draft" /><button class="btn btn-s btn-sm" data-busy="Starting…">{published ? 'Start next year’s draft' : 'Start a draft'}</button></form>}
 			{editable && <a class="btn btn-s btn-sm" href={`${href({ edit: 'new' })}#s-new`}>Add section</a>}
 			{editable && <a class="btn btn-p btn-sm" href={href({ confirm: 'publish' })}>Publish</a>}
 		</Fragment>
-		{editions.length > 1 && <RouteTabs slot="tabs" client:load label="Editions" tabs={editions.map((item) => ({ href: `/staff/documents/${doc.slug}?edition=${item.id}`, label: `${editionLabel(item)} · ${STATUS[item.status]}`, current: item.id === edition?.id }))} />}
+		{editions.length > 0 && <RouteTabs slot="tabs" client:load label="Editions" tabs={editions.map((item) => ({ href: `/staff/documents/${doc.slug}?edition=${item.id}`, label: `${editionLabel(item)} · ${STATUS[item.status]}`, current: item.id === edition?.id }))} />}
 	</PageHeader>
 	{error && <p class="alert alert-err" role="alert">{error}</p>}
 	{!edition ? (
 		<EmptyState><p class="h3">No editions yet</p><p class="mute">{admin ? 'Start a draft to write the first edition.' : 'An admin can start one.'}</p></EmptyState>
 	) : (
-		<div class="sd-work" data-sd-root data-sd-active={active || undefined} data-sd-focus={focus || undefined} data-sd-readonly={edition.status === 'archived' ? '' : undefined}>
-			{(edition.status !== 'published' || removed.length > 0) && <p class="sd-note">
-				{edition.status === 'draft' && <span>Draft. Readers still see {published ? `the ${editionLabel(published)} edition` : 'nothing'} until it’s published.</span>}
-				{edition.status === 'archived' && <span>Archived edition. Read-only.</span>}
-				{removed.length > 0 && <span class="mute">Removed since {published && editionLabel(published)}: {removed.map((item) => item.title).join(', ')}</span>}
-				{editable && <a class="btn btn-g btn-sm" href={href({ confirm: 'delete-draft' })}>Delete draft</a>}
-			</p>}
+		<div class="sd-work sd-scope" data-sd-root data-sd-active={active || undefined} data-sd-focus={focus || undefined} data-sd-readonly={edition.status === 'archived' ? '' : undefined}>
+			{removed.length > 0 && <p class="sd-note">Removed since {published && editionLabel(published)}: {removed.map((item) => item.title).join(', ')}</p>}
 			<div class="sd-grid">
 				<div class="sd-col">
 					{sections.length === 0 && !edit ? (
 						<EmptyState><p class="h3">No sections yet</p>{editable && <a class="btn btn-p btn-sm" href={`${href({ edit: 'new' })}#s-new`}>Add section</a>}</EmptyState>
 					) : (
-						<DocText title={doc.title} meta={meta} sections={sections} review={{ href, editable, changes, editionId: edition.id, csrf, edit }} />
+						<DocText title={doc.title} meta={[]} sections={sections} review={{ href, editable, changes, editionId: edition.id, csrf, edit }} />
 					)}
 				</div>
 				<CommentRail threads={threads} filter={filter} counts={counts} csrf={csrf} editionId={edition.id} readOnly={edition.status === 'archived'} href={href} />
@@ -64,10 +55,10 @@ const meta = !edition ? [] : [
 		</div>
 	)}
 	{editable && edition && (
-		<ConfirmDialog slot="overlay" overlay={{ hidden: confirm !== 'publish' }} dialog={{ role: 'alertdialog' }} openUrl={href({ confirm: 'publish' })} closeUrl={href()}>
+		<ConfirmDialog slot="overlay" overlay={{ hidden: confirm !== 'publish' }} dialog={{ class: 'dlg sd-dlg', role: 'alertdialog' }} openUrl={href({ confirm: 'publish' })} closeUrl={href()}>
 			<h2 class="h2">Publish the {editionLabel(edition)} {doc.title}?</h2>
-			<p class="soft">{doc.audience === 'staff' ? 'Staff' : 'Families'} see it right away{published ? `, and the ${editionLabel(published)} edition is archived` : ''}. No one is emailed.</p>
-			{counts.open > 0 && <p class="alert alert-info">{counts.open} open {counts.open === 1 ? 'comment is' : 'comments are'} still unresolved. They stay with this edition.</p>}
+			<p class="soft">{doc.audience === 'staff' ? 'Staff' : 'Families'} see it right away{published ? ` and the ${editionLabel(published)} edition is archived` : ''}. No one is emailed.</p>
+			{counts.open > 0 && <p class="soft">{counts.open} {counts.open === 1 ? 'comment is' : 'comments are'} still open.</p>}
 			<form method="post">
 				<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="publish" /><input type="hidden" name="edition" value={edition.id} />
 				<div class="acts"><a class="btn btn-s" href={href()}>Cancel</a><button class="btn btn-p" data-busy="Publishing…">Publish</button></div>
@@ -75,7 +66,7 @@ const meta = !edition ? [] : [
 		</ConfirmDialog>
 	)}
 	{editable && edition && (
-		<ConfirmDialog slot="overlay" overlay={{ hidden: confirm !== 'delete-draft' }} dialog={{ role: 'alertdialog' }} openUrl={href({ confirm: 'delete-draft' })} closeUrl={href()}>
+		<ConfirmDialog slot="overlay" overlay={{ hidden: confirm !== 'delete-draft' }} dialog={{ class: 'dlg sd-dlg', role: 'alertdialog' }} openUrl={href({ confirm: 'delete-draft' })} closeUrl={href()}>
 			<h2 class="h2">Delete this draft?</h2>
 			<p class="soft">Its sections and comments are deleted. The published edition doesn’t change.</p>
 			<form method="post">
@@ -85,7 +76,7 @@ const meta = !edition ? [] : [
 		</ConfirmDialog>
 	)}
 	{editable && edition && editingSection && (
-		<ConfirmDialog slot="overlay" overlay={{ hidden: confirm !== 'delete-section' }} dialog={{ role: 'alertdialog' }} openUrl={href({ edit: editingSection.id, confirm: 'delete-section' })} closeUrl={href({ edit: editingSection.id })}>
+		<ConfirmDialog slot="overlay" overlay={{ hidden: confirm !== 'delete-section' }} dialog={{ class: 'dlg sd-dlg', role: 'alertdialog' }} openUrl={href({ edit: editingSection.id, confirm: 'delete-section' })} closeUrl={href({ edit: editingSection.id })}>
 			<h2 class="h2">Delete “{editingSection.title}”?</h2>
 			<p class="soft">It’s removed from this draft with its comments. The published edition doesn’t change.</p>
 			<form method="post">

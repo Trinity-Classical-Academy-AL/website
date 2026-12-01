@@ -31,10 +31,10 @@ const guardian = roles.includes('guardian');
 	{docs.length === 0 ? (
 		<EmptyState><p class="h3">Nothing posted yet</p><p class="mute">The family handbook and school policies show here when they’re published.</p></EmptyState>
 	) : (
-		<DataTable columns={['Document', 'Edition', 'Updated']}>
+		<DataTable class="sd-scope" columns={['Document', 'Edition', 'Updated']}>
 			{docs.map((doc) => (
 				<Row href={`/documents/${doc.slug}`}>
-					<td><strong>{doc.title}</strong>{doc.description && <span class="mute"> · {doc.description}</span>}</td>
+					<td><strong>{doc.title}</strong></td>
 					<td>{editionLabel(doc.edition)}</td>
 					<td data-sort={doc.edition.publishedAt}>{formatChicago(doc.edition.publishedAt, false)}</td>
 				</Row>

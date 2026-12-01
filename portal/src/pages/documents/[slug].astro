@@ -25,8 +25,8 @@ const { doc, edition, sections } = found;
 			<button type="button" class="btn btn-s btn-sm" onclick="window.print()">Print or save PDF</button>
 		</Fragment>
 	</PageHeader>
-	<div class="sd-read">
-		<DocText title={doc.title} meta={[`${editionLabel(edition)} edition`, `Effective ${formatChicago(edition.publishedAt, false)}`]} sections={sections} />
+	<div class="sd-read sd-scope">
+		<DocText title={doc.title} meta={[`${editionLabel(edition)} edition`, `Updated ${formatChicago(edition.publishedAt, false)}`]} sections={sections} />
 	</div>
 </PortalLayout>
 <script>

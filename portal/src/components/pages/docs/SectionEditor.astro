@@ -1,5 +1,4 @@
 ---
-import Field from '../../ui/Field.astro';
 import { diffHtml, renderMarkdown, type DocSection } from '@tca/school';
 
 /**
@@ -24,29 +23,23 @@ const body = section?.body ?? '';
 	{error && <p class="alert alert-err" role="alert">{error}</p>}
 	<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="save-section" /><input type="hidden" name="edition" value={editionId} />
 	{section && <input type="hidden" name="id" value={section.id} />}
-	<Field label="Section title" labelFor="sd-title" error={fieldError} input={{ id: 'sd-title', name: 'title', class: 'inp', value: section?.title ?? '', required: true, maxlength: 160, autofocus: !section }} />
-	<div class="sd-edit-grid">
-		<div class="field">
-			<label class="lbl" for="sd-body">Text</label>
-			<textarea id="sd-body" name="body" class="inp sd-src" rows="16" data-sd-src autofocus={Boolean(section)}>{body}</textarea>
-			<p class="hint">Markdown: # Heading · **bold** · _italic_ · - list · 1. numbered · &gt; quote · [link](https://…)</p>
+	<label class="sd-field"><span class="sd-lbl">Title</span><input class="sd-input" name="title" value={section?.title ?? ''} required maxlength="160" autofocus={!section} />{fieldError && <span class="sd-err">{fieldError}</span>}</label>
+	<label class="sd-field"><span class="sd-lbl">Text <span class="sd-lbl-note">Markdown</span></span><textarea name="body" class="sd-input sd-src" rows="14" data-sd-src autofocus={Boolean(section)}>{body}</textarea></label>
+	<div class="sd-edit-view">
+		<nav class="sd-filter" aria-label="Show">
+			<a href="#" class="on" data-sd-tab="preview">Preview</a>
+			<a href="#" data-sd-tab="changes">Changes from {compareLabel}</a>
+		</nav>
+		<div class="sd-pane sd-body" data-sd-pane="preview" set:html={renderMarkdown(body) || '<p class="sd-empty">Nothing written yet.</p>'} />
+		<div class="sd-pane sd-diff" data-sd-pane="changes" hidden>
+			{before !== null ? <div data-sd-diff set:html={diffHtml(before, body)} /> : <p class="sd-empty">New this edition.</p>}
 		</div>
-		<div class="sd-edit-view">
-			<span class="seg" role="group" aria-label="Show">
-				<a href="#" class="on" data-sd-tab="preview">Preview</a>
-				<a href="#" data-sd-tab="changes">Changes vs {compareLabel}</a>
-			</span>
-			<div class="sd-pane sd-body" data-sd-pane="preview" set:html={renderMarkdown(body) || '<p class="mute">Nothing written yet.</p>'} />
-			<div class="sd-pane sd-diff" data-sd-pane="changes" hidden>
-				{before !== null ? <div data-sd-diff set:html={diffHtml(before, body)} /> : <p class="mute small">Not in the {compareLabel} edition. This section is new.</p>}
-			</div>
-			<textarea hidden data-sd-before aria-hidden="true">{before ?? ''}</textarea>
-		</div>
+		<textarea hidden data-sd-before aria-hidden="true">{before ?? ''}</textarea>
 	</div>
-	<div class="sd-edit-acts">
-		{section && <a class="btn btn-gd btn-sm" href={deleteHref}>Delete section</a>}
+	<div class="sd-btns">
+		{section && <a class="sd-btn sd-danger" href={deleteHref}>Delete section</a>}
 		<span class="grow"></span>
-		<a class="btn btn-s btn-sm" href={cancelHref}>Cancel</a>
-		<button class="btn btn-p btn-sm" data-busy="Saving…">Save section</button>
+		<a class="sd-btn" href={cancelHref}>Cancel</a>
+		<button class="sd-btn sd-primary" data-busy="Saving…">Save</button>
 	</div>
 </form>

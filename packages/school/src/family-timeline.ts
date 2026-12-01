@@ -37,7 +37,8 @@ export async function familyTimeline(familyId: string): Promise<FamilyTimelineRo
 		const cancelled = row.status === 'cancelled';
 		if (row.kind === 'other') {
 			const proposed = row.status === 'proposed' && row.proposed_date ? formatTourWhen(String(row.proposed_date), String(row.proposed_start || '00:00'), String(row.proposed_end || row.proposed_start || '00:00')) : '';
-			rows.push({ at: iso(row.created_at), kind: 'request', title: 'Asked for a tour time', preview: proposed ? `We proposed ${proposed}` : String(row.other_time || 'Any time'),
+			// A booked tour that staff moved back to a proposal has no request text of its own.
+			rows.push({ at: iso(row.created_at), kind: 'request', title: row.other_time ? 'Asked for a tour time' : 'Tour time proposed', preview: proposed ? `We proposed ${proposed}` : String(row.other_time || 'Any time'),
 				badge: cancelled ? { text: 'Cancelled', tone: 'b-gray' } : proposed ? { text: 'Time proposed', tone: 'b-gold' } : { text: 'Needs a time', tone: 'b-gold' } });
 			continue;
 		}

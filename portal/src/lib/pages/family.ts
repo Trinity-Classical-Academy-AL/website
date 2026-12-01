@@ -73,8 +73,8 @@ export async function loadFamily(Astro: AstroGlobal, family: NonNullable<AstroGl
 	const focus = directory?.inquiries.find((row) => row.status === 'new') ?? directory?.inquiries[0] ?? null;
 	const feed = directory ? await familyFeed(directory) : [];
 	const step = directory ? nextStep(directory, (await interviewDates()).get(subject.id) ?? null) : null;
-	const tourRequestId = Astro.url.searchParams.get('tour') === '1' ? directory?.account?.tourRequestId : null;
-	const tourRequest = tourRequestId ? await getTourRequest(tourRequestId) : null;
+	const tourId = Astro.url.searchParams.get('tour') === '1' ? directory?.account?.tourId : null;
+	const tourRequest = tourId ? await getTourRequest(tourId) : null;
 
 	const grades = ['K', '1', '2', '3', '4', '5', '6', '7', '8'];
 	const sheet = Astro.url.searchParams.get('sheet');

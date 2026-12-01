@@ -211,6 +211,8 @@ export async function calendarPeople(item: Pick<CalendarItem, 'source' | 'id'>):
  */
 export type Signup = {
 	id: string; kind: 'rsvp' | 'booking' | 'request'; itemKey: string; itemTitle: string; date: string; start: string;
+	/** A booking's time type (tour, private_tour, open_house, …); '' for RSVPs and requests. */
+	slotType: string;
 	name: string; email: string; phone: string; headCount: number; status: string; note: string; otherTime: string; createdAt: string;
 };
 /** Tour requests for a different time still waiting on staff (listSignups' 'request' rows that are new or contacted). */
@@ -234,13 +236,13 @@ export async function listSignups(): Promise<Signup[]> {
 	const stamp = (value: unknown) => value instanceof Date ? value.toISOString() : String(value ?? '');
 	const fromRsvps: Signup[] = rsvps.map((row, index) => {
 		const when = chicagoParts(new Date(row.starts_at).toISOString());
-		return { id: `rsvp-${row.event_id}-${index}`, kind: 'rsvp', itemKey: `event:${row.event_id}`, itemTitle: String(row.title), date: when.date, start: row.all_day ? '' : when.time,
+		return { id: `rsvp-${row.event_id}-${index}`, kind: 'rsvp', itemKey: `event:${row.event_id}`, itemTitle: String(row.title), date: when.date, start: row.all_day ? '' : when.time, slotType: '',
 			name: String(row.name || row.email), email: String(row.email || ''), phone: '', headCount: Number(row.head_count || 1), status: 'coming', note: String(row.note || ''), otherTime: '', createdAt: stamp(row.created_at) };
 	});
 	const fromHolds: Signup[] = holds.map((row) => ({
 		id: String(row.id), kind: row.kind === 'other' ? 'request' : 'booking', itemKey: row.slot_id ? `tour:${row.slot_id}` : '',
 		itemTitle: row.slot_type === 'open_house' ? 'Open house' : row.slot_type === 'info_night' ? 'Info night' : row.slot_type === 'interview' ? 'Interview' : 'Campus tour',
-		date: String(row.slot_date ?? ''), start: row.start_time ? String(row.start_time).slice(0, 5) : '',
+		date: String(row.slot_date ?? ''), start: row.start_time ? String(row.start_time).slice(0, 5) : '', slotType: String(row.slot_type ?? ''),
 		name: String(row.family_name || row.email), email: String(row.email || ''), phone: String(row.phone || ''), headCount: Number(row.head_count || 1),
 		status: String(row.status), note: String(row.note || ''), otherTime: String(row.other_time || ''), createdAt: stamp(row.created_at),
 	}));

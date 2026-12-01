@@ -149,12 +149,121 @@ if (!process.execArgv.includes('--experimental-test-module-mocks')) {
   assert.deepEqual(calls,[['email',{to:'routed@example.com',subject:'Your Trinity tour is confirmed',template:'tour.confirmed'}]]);
   const [hold]=await s.db()`select * from tour_holds where id=${id}`; f.slots.push(hold.slot_id);
   assert.deepEqual([hold.kind,hold.status],['slot','confirmed']);
-  assert.equal(await s.getTourRequest(id),null,'a booked tour is no longer an open request');
-  calls.length=0;
-  assert.deepEqual(await s.replyToTourRequest({id,date:'2027-01-20',start:'08:00',end:'08:45',mode:'proposed',message:''}),{ok:false,error:'That request is no longer open.'});
-  assert.deepEqual(calls,[]);
+  assert.equal((await s.getTourRequest(id)).state,'booked','a booked tour opens the same sheet, to move or cancel it');
   const declined=await f.hold(); await s.declineTourRequest(declined);
   assert.equal(await s.getTourRequest(declined),null);
+ });
+ // Booked tours (confirmed requests and families' own bookings) use dates in August 2027; private times there are cleaned up after.
+ const cleanAugust=async()=>{ await s.db()`delete from tour_slots where slot_type='private_tour' and slot_date between '2027-08-01' and '2027-08-31'`; };
+ const timeAt=(date,start)=>s.db()`select id, slot_type from tour_slots where slot_date=${date} and start_time=${start}`;
+ const accountOf=async familyId=>(await s.listFamilyAccounts()).find(row=>row.id===familyId);
+ test('a booked tour moves, or goes back to a proposal: one email each, its old private time is removed', async t => {
+  const f=await fixture(t); t.after(cleanAugust);
+  const id=await f.hold();
+  assert.deepEqual(await s.replyToTourRequest({id,date:'2027-08-02',start:'09:00',end:'10:00',mode:'confirmed',message:''}),{ok:true});
+  let tour=await s.getTourRequest(id);
+  assert.deepEqual([tour.state,tour.status,tour.booked.date,tour.booked.start,tour.booked.end,tour.proposed],['booked','confirmed','2027-08-02','09:00','10:00',null]);
+  assert.equal((await timeAt('2027-08-02','09:00'))[0].slot_type,'private_tour');
+  assert.deepEqual([(await accountOf(f.families[0])).tourId,(await accountOf(f.families[0])).tour],[id,`Booked ${s.formatTourWhen('2027-08-02','09:00','10:00')}`]);
+  // The family wrote asking for another day: move it. One email with the new time; no orphaned private time.
+  calls.length=0;
+  assert.deepEqual(await s.replyToTourRequest({id,date:'2027-08-04',start:'13:00',end:'13:45',mode:'confirmed',message:'See you Wednesday'}),{ok:true});
+  assert.deepEqual(calls,[['email',{to:'routed@example.com',subject:'Your Trinity tour is confirmed',template:'tour.confirmed'}]]);
+  assert.equal((await timeAt('2027-08-02','09:00')).length,0,'the old private time is removed');
+  const [moved]=await s.db()`select h.kind, h.status, h.reply_message, t.slot_date::text as date, t.start_time, t.slot_type from tour_holds h join tour_slots t on t.id=h.slot_id where h.id=${id}`;
+  assert.deepEqual({...moved},{kind:'slot',status:'confirmed',reply_message:'See you Wednesday',date:'2027-08-04',start_time:'13:00',slot_type:'private_tour'});
+  assert.equal((await s.db()`select count(*)::int as n from tour_holds where family_id=${f.families[0]} and status<>'cancelled'`)[0].n,1,'still one tour, not two');
+  // Or propose another time instead: the booked time is released and the family accepts the new one on /tour.
+  calls.length=0;
+  assert.deepEqual(await s.replyToTourRequest({id,date:'2027-08-06',start:'09:00',end:'09:45',mode:'proposed',message:''}),{ok:true});
+  assert.deepEqual(calls,[['email',{to:'routed@example.com',subject:'A tour time to confirm',template:'tour.proposed'}]]);
+  assert.equal((await timeAt('2027-08-04','13:00')).length,0);
+  tour=await s.getTourRequest(id);
+  assert.deepEqual([tour.state,tour.booked,tour.proposed.date],['proposed',null,'2027-08-06']);
+  assert.equal((await accountOf(f.families[0])).tour,`Time proposed: ${s.formatTourWhen('2027-08-06','09:00','09:45')}`);
+  const view=await s.familyTourView(f.families[0],today);
+  assert.deepEqual(view.holds.map(h=>[h.kind,h.status,h.proposedWhen,h.past]),[['other','proposed',s.formatTourWhen('2027-08-06','09:00','09:45'),false]],'the family sees a time to accept');
+  calls.length=0;
+  assert.deepEqual(await s.acceptProposedHold(id,f.families[0]),{ok:true}); assert.deepEqual(calls,[]);
+  tour=await s.getTourRequest(id);
+  assert.deepEqual([tour.state,tour.booked.date],['booked','2027-08-06']);
+ });
+ test('a family booking on a public tour: moving or proposing frees its seat; taken times roll back; fixed events and past tours stay put', async t => {
+  const f=await fixture(t); t.after(cleanAugust);
+  const slot=await f.slot({date:'2027-08-09',start:'09:00',end:'10:00',capacity:1,capacityUnit:'families'});
+  assert.ok((await s.saveSlotBooking(f.party(slot.id),today)).ok);
+  const [{id}]=await s.db()`select id from tour_holds where slot_id=${slot.id}`;
+  assert.deepEqual([(await s.getTourRequest(id)).state,(await s.getTourRequest(id)).otherTime],['booked','']);
+  assert.deepEqual(await s.saveSlotBooking(f.party(slot.id,f.families[1]),today),{ok:false,error:'That time is full.'});
+  // Moving into a time another family fills is refused: nothing changes, nothing is sent, no time is left behind.
+  const full=await f.slot({date:'2027-08-10',start:'09:00',end:'10:00',capacity:1,capacityUnit:'families'});
+  assert.ok((await s.saveSlotBooking(f.party(full.id,f.families[1]),today)).ok);
+  calls.length=0;
+  assert.deepEqual(await s.replyToTourRequest({id,date:full.date,start:full.start,end:full.end,mode:'confirmed',message:''}),{ok:false,error:'That time is full.'});
+  assert.deepEqual(calls,[]);
+  const [kept]=await s.db()`select kind, slot_id, status from tour_holds where id=${id}`;
+  assert.deepEqual([kept.kind,kept.slot_id,kept.status],['slot',slot.id,'new'],'rolled back');
+  // Move to a time of their own: the public seat opens for another family; the public time itself stays.
+  assert.deepEqual(await s.replyToTourRequest({id,date:'2027-08-11',start:'11:00',end:'12:00',mode:'confirmed',message:''}),{ok:true});
+  assert.deepEqual(calls.map(call=>call[1].template),['tour.confirmed']);
+  assert.equal((await s.db()`select count(*)::int as n from tour_slots where id=${slot.id}`)[0].n,1);
+  assert.ok((await s.saveSlotBooking(f.party(slot.id,f.families[2]),today)).ok,'the freed seat can be booked');
+  const [seat]=(await s.listTourSlotSummary({today})).filter(row=>row.id===slot.id);
+  assert.deepEqual([seat.taken,seat.families],[1,1],'counted once');
+  // Propose instead: the private time is released and removed.
+  calls.length=0;
+  assert.deepEqual(await s.replyToTourRequest({id,date:'2027-08-12',start:'11:00',end:'12:00',mode:'proposed',message:''}),{ok:true});
+  assert.deepEqual(calls.map(call=>call[1].template),['tour.proposed']);
+  assert.equal((await timeAt('2027-08-11','11:00')).length,0);
+  // Never into an interview (or open house) that shares the exact time.
+  const interview=await f.slot({date:'2027-08-16',start:'09:00',end:'10:00',type:'interview'});
+  calls.length=0;
+  assert.deepEqual(await s.replyToTourRequest({id,date:interview.date,start:interview.start,end:interview.end,mode:'confirmed',message:''}),{ok:false,error:'Another event already uses that exact time. Choose a different time.'});
+  assert.equal((await s.getTourRequest(id)).state,'proposed','unchanged');
+  // Open house bookings and tours that already happened can't be changed here.
+  const openHouse=await f.slot({date:'2027-08-13',start:'18:00',end:'19:00',type:'open_house'});
+  const openHouseHold=await f.hold(openHouse.id,f.families[1]);
+  assert.equal(await s.getTourRequest(openHouseHold),null);
+  assert.deepEqual(await s.replyToTourRequest({id:openHouseHold,date:'2027-08-14',start:'09:00',end:'10:00',mode:'confirmed',message:''}),{ok:false,error:'That request is no longer open.'});
+  const pastSlot=await f.slot({date:'2020-08-03',start:'09:00',end:'10:00'});
+  const pastHold=await f.hold(pastSlot.id,f.families[2]);
+  assert.equal(await s.getTourRequest(pastHold),null);
+  assert.deepEqual(await s.replyToTourRequest({id:pastHold,date:'2027-08-14',start:'09:00',end:'10:00',mode:'proposed',message:''}),{ok:false,error:'That request is no longer open.'});
+  assert.deepEqual(calls,[]);
+ });
+ test('staff cancel a booked tour: its time frees, no email; an upcoming cancelled tour can be set up again', async t => {
+  const f=await fixture(t); t.after(cleanAugust);
+  const id=await f.hold();
+  assert.deepEqual(await s.replyToTourRequest({id,date:'2027-08-18',start:'09:00',end:'10:00',mode:'confirmed',message:''}),{ok:true});
+  calls.length=0;
+  assert.equal(await s.staffCancelHold(id),true);
+  assert.deepEqual(calls,[],'no email');
+  assert.equal(await s.staffCancelHold(id),false,'only once');
+  let tour=await s.getTourRequest(id);
+  assert.deepEqual([tour.state,tour.booked.date],['cancelled','2027-08-18']);
+  let account=await accountOf(f.families[0]);
+  assert.deepEqual([account.tourId,account.tour],[id,`Cancelled: ${s.formatTourWhen('2027-08-18','09:00','10:00')}`]);
+  assert.deepEqual((await s.familyTourView(f.families[0],today)).holds,[],'gone from the family’s Tour page');
+  // The time is free: another family's request is booked into it.
+  const other=await f.hold(null,f.families[1]);
+  assert.deepEqual(await s.replyToTourRequest({id:other,date:'2027-08-18',start:'09:00',end:'10:00',mode:'confirmed',message:''}),{ok:true});
+  // Set the cancelled tour up again: one email; it's the family's tour once more.
+  calls.length=0;
+  assert.deepEqual(await s.replyToTourRequest({id,date:'2027-08-19',start:'09:00',end:'10:00',mode:'proposed',message:''}),{ok:true});
+  assert.deepEqual(calls.map(call=>call[1].template),['tour.proposed']);
+  assert.equal((await s.getTourRequest(id)).state,'proposed');
+  assert.equal((await timeAt('2027-08-18','09:00')).length,1,'the other family still holds that time');
+  account=await accountOf(f.families[0]);
+  assert.deepEqual([account.tourId,account.tour],[id,`Time proposed: ${s.formatTourWhen('2027-08-19','09:00','10:00')}`]);
+  // A cancelled tour isn't offered while the family has another one, nor once its time has passed.
+  const second=await f.hold(null,f.families[0],'cancelled','other',{proposed_date:'2027-08-20',proposed_start:'09:00',proposed_end:'10:00'});
+  assert.equal(await s.getTourRequest(second),null,'they already have a tour');
+  calls.length=0;
+  assert.equal((await s.replyToTourRequest({id:second,date:'2027-08-21',start:'09:00',end:'10:00',mode:'confirmed',message:''})).ok,false);
+  const old=await f.hold(null,f.families[2],'cancelled','other',{proposed_date:'2020-08-20',proposed_start:'09:00',proposed_end:'10:00'});
+  assert.equal(await s.getTourRequest(old),null);
+  assert.equal((await accountOf(f.families[2])).tourId,null);
+  assert.deepEqual(calls,[]);
  });
  test('decline and family cancellation select exactly one active owned hold and keep notification order', async t => {
   const f=await fixture(t), id=await f.hold();

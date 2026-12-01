@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { db, dbReady, getFamily, issueFamilySession, FAMILY_COOKIE } from '@tca/school';
 import { isLocalDev } from '../../../packages/school/src/dev/local-guard.ts';
 import { DEV_ACCOUNTS } from '../../../packages/school/src/dev/accounts.ts';
-import { originOk, roleHome } from '../lib/security.ts';
+import { landingAfterAuth, originOk } from '../lib/security.ts';
 import type { APIContext } from 'astro';
 
 /** Imported only inside import.meta.env.DEV; production has no route or switcher. */
@@ -13,9 +13,9 @@ export async function devLogin(context: APIContext): Promise<Response> {
   const form = await context.request.formData();
   const role = String(form.get('role') || '');
   const options = {httpOnly:true, sameSite:'lax' as const, path:'/', secure:context.url.protocol==='https:'};
-  context.cookies.delete('tca_after_login', {path:'/'});
   if(role==='signed-out') {
     context.cookies.delete(FAMILY_COOKIE, {path:'/'});
+    context.cookies.delete('tca_after_login', {path:'/'});
     return context.redirect('/',303);
   }
   // A brand-new family every time: no children, no application, nothing booked.
@@ -25,7 +25,7 @@ export async function devLogin(context: APIContext): Promise<Response> {
     await db()`insert into families (id, name, email, phone, password_hash, roles) values (${id}, ${`Fresh ${String(stamp).slice(-4)}`}, ${email}, '', '', ${[]})`;
     await getFamily(id); // creates its sign-in row
     context.cookies.set(FAMILY_COOKIE, issueFamilySession(id, email), options);
-    return context.redirect(roleHome([], email),303);
+    return context.redirect(landingAfterAuth(context.cookies, [], email),303);
   }
   if (!Object.hasOwn(DEV_ACCOUNTS, role)) return new Response('Unknown dev role', {status:400});
   const account = DEV_ACCOUNTS[role as keyof typeof DEV_ACCOUNTS];
@@ -33,7 +33,8 @@ export async function devLogin(context: APIContext): Promise<Response> {
   const [family] = await db()`select id, roles from families where lower(email) = ${account.email}`;
   if (!family) return new Response('Run npm run dev:seed first.', {status:409});
   context.cookies.set(FAMILY_COOKIE, issueFamilySession(String(family.id), account.email), options);
-  return context.redirect(roleHome(family.roles, account.email),303);
+  // Like every sign-in: back to the page that asked for it, else the role's home.
+  return context.redirect(landingAfterAuth(context.cookies, family.roles, account.email),303);
 }
 
 export async function withDevTools(context: APIContext, next: () => Promise<Response>): Promise<Response> {

@@ -68,3 +68,4 @@ jobs:
           DEV_LOCAL=1 node tests/e2e/incoming.playwright.mjs
           node tests/e2e/verified-email.playwright.mjs
           node tests/e2e/page-actions.request.mjs
+          node tests/e2e/signin-redirect.request.mjs

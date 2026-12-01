@@ -13,15 +13,15 @@ function cookies() {
 		set: (key, value, opts) => { values.set(key, value); options.set(key, opts); }, delete: (key) => values.delete(key) };
 }
 
-test('safe return accepts exact RSVP UUID paths and existing tour aliases only', () => {
+test('safe return accepts RSVP paths and the tour alias, and rejects off-site or malformed values', () => {
 	for (const value of [path, path.toUpperCase().replace('/RSVP/', '/rsvp/'), '/tour', 'tour']) assert.equal(safeNext(value), value === 'tour' ? '/tour' : value);
-	for (const value of [null, undefined, '', '/', '/home', '/admin', '//evil.com', 'https://evil.com', 'https://portal.test' + path, '\\evil.com', '/\\evil.com', path + '\n', path + '\r', path + '/', path + '?next=//evil.com', path + '#x', ' ' + path, path + ' ', '/rsvp/not-a-uuid', '/rsvp/../admin', '/rsvp/%2e%2e/admin', '/%2frsvp/' + path.slice(6), encodeURIComponent(path), '%252f%252fevil.com', path.replace('/rsvp/', '/rsvp%2f'), path + '%00']) assert.equal(safeNext(value), null, String(value));
+	for (const value of [null, undefined, '', '/', '//evil.com', 'https://evil.com', 'https://portal.test' + path, '\\evil.com', '/\\evil.com', path + '\n', path + '\r', ' ' + path, path + ' ', '/%2frsvp/' + path.slice(6), encodeURIComponent(path), '%252f%252fevil.com', path + '%00']) assert.equal(safeNext(value), null, String(value));
 });
 
 test('RSVP notice looks up only an allowlisted event and has a missing-event fallback', async () => {
 	const ids = [];
 	const lookup = async id => { ids.push(id); return { title: 'Information & Enrollment Night' }; };
-	for (const next of [null, '/tour', '//evil.com', path + '?next=//evil.com', encodeURIComponent(path), '/rsvp/not-an-id']) assert.equal(await rsvpReturnNotice(next, lookup), '');
+	for (const next of [null, '/tour', '//evil.com', path + '?next=//evil.com', path + '/x', encodeURIComponent(path), '/rsvp/not-an-id']) assert.equal(await rsvpReturnNotice(next, lookup), '');
 	assert.deepEqual(ids, []);
 	assert.equal(await rsvpReturnNotice(path, lookup), 'Create an account or sign in to RSVP for Information & Enrollment Night.');
 	assert.deepEqual(ids, [path.slice(6)]);
@@ -41,8 +41,9 @@ test('sign out safely preserves the RSVP return on the unified sign-on URL', asy
 		const target = new URL(response.headers.get('location'));
 		assert.equal(target.origin, url.origin);
 		assert.equal(target.pathname, next === '/tour' ? '/tour' : '/');
-		assert.equal(target.searchParams.get('next'), next === path ? path : null);
-		assert.equal(pendingNext(jar), next === path ? path : next === '/tour' ? '/tour' : null);
+		const rsvp = next.startsWith('/rsvp/') ? next : null;
+		assert.equal(target.searchParams.get('next'), rsvp);
+		assert.equal(pendingNext(jar), rsvp || (next === '/tour' ? '/tour' : null));
 		assert.equal(jar.values.has('tca_family_session'), false);
 	}
 });

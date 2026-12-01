@@ -1,6 +1,6 @@
 import { defineMiddleware } from 'astro:middleware';
 import { getFamily, readFamilySession, sessionAccess, withDatabaseTiming } from '@tca/school';
-import { originOk, rememberNext, landingAfterAuth, studentPathAllowed, wantsTour } from './lib/security.ts';
+import { originOk, rememberNext, landingAfterAuth, signInRedirect, studentPathAllowed, wantsTour } from './lib/security.ts';
 
 const OPEN = new Set(['/', '/signup', '/password', '/sent', '/verify', '/setup', '/forgot', '/reset', '/reset-expired', '/google-unavailable', '/sign-out', '/interested', '/interview', '/teach', '/health', '/classreach/ingest', '/auth/google', '/auth/google/callback']);
 
@@ -44,7 +44,11 @@ const handleRequest = defineMiddleware(async (context, next) => {
 		rememberNext(context.cookies, context.url.protocol === 'https:', context.url.searchParams.get('next'));
 	}
 	const publicTour = path === '/tour' && context.request.method === 'GET';
-	if (!family && !OPEN.has(path) && !path.startsWith('/rsvp/') && !path.startsWith('/auth/') && !publicTour) return context.redirect('/');
+	if (!family && !OPEN.has(path) && !path.startsWith('/rsvp/') && !path.startsWith('/auth/') && !publicTour) {
+		// Data endpoints answer 401; pages go to sign-in and come back to this exact address.
+		if (path.startsWith('/api/') || path.startsWith('/admin/api/')) return Response.json({ error: 'Sign in required.' }, { status: 401 });
+		return context.redirect(signInRedirect(context.url));
+	}
 	// A student's own sign-in opens only their pages (/s) and signing out.
 	if (context.locals.access?.studentId && !studentPathAllowed(path)) return context.redirect('/s');
 	if ((path === '/s' || path.startsWith('/s/')) && !context.locals.access?.studentId) return context.redirect('/no-access');

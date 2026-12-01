@@ -14,6 +14,7 @@ import { cleanGrades, clip } from '../contact-input.ts';
 import { formatTourWhen } from './model.ts';
 import { slotStarted } from '../time.ts';
 import type { SlotFields } from './slots.ts';
+import { defaultTourTime } from './website.ts';
 
 export async function requestOtherTourTime(input: {
 	familyId: string;
@@ -66,6 +67,8 @@ export type OpenTourRequest = {
 	proposed: TourTime | null;
 	/** The booked time: the upcoming tour, or the one that was cancelled. */
 	booked: TourTime | null;
+	/** Where the form starts: this tour's proposed or booked time, else the usual tour time (defaultTourTime). */
+	time: { start: string; end: string };
 };
 type TourState = 'request' | 'proposed' | 'booked' | 'cancelled';
 
@@ -107,14 +110,17 @@ export async function getTourRequest(id: string): Promise<OpenTourRequest | null
 	const found = await findTour(db(), id);
 	if (!found) return null;
 	const { row, state } = found;
+	const proposed = state === 'proposed' && row.proposed_date ? tourTime(row.proposed_date, row.proposed_start, row.proposed_end) : null;
+	const booked = row.slot_date ? tourTime(row.slot_date, row.start_time, row.end_time)
+		: state === 'cancelled' && row.proposed_date ? tourTime(row.proposed_date, row.proposed_start, row.proposed_end) : null;
+	const current = proposed ?? booked;
 	return {
 		id: String(row.id), familyId: String(row.family_id ?? ''), name: String(row.family_name || row.email), email: String(row.email), phone: String(row.phone ?? ''),
 		headCount: Number(row.head_count ?? 1), note: String(row.note ?? ''), otherTime: String(row.other_time ?? ''),
 		createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at ?? ''),
 		status: String(row.status) as OpenTourRequest['status'], state,
-		proposed: state === 'proposed' && row.proposed_date ? tourTime(row.proposed_date, row.proposed_start, row.proposed_end) : null,
-		booked: row.slot_date ? tourTime(row.slot_date, row.start_time, row.end_time)
-			: state === 'cancelled' && row.proposed_date ? tourTime(row.proposed_date, row.proposed_start, row.proposed_end) : null,
+		proposed, booked,
+		time: current ? { start: current.start, end: current.end } : await defaultTourTime(),
 	};
 }
 

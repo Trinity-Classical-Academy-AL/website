@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { chromium } from 'playwright';
-import { db, listSeries, listTourSlotSummary } from '@tca/school';
+import { db, defaultTourTime, listSeries, listTourSlotSummary } from '@tca/school';
 const base = process.env.PORTAL_E2E_URL || 'http://127.0.0.1:4323';
 const seed = JSON.parse(readFileSync('/tmp/tca-e2e-seed.json', 'utf8'));
 const rule = (await listSeries())[0], slot = (await listTourSlotSummary()).find(s => !s.seriesId);
@@ -120,6 +120,9 @@ try {
     await page.locator('.next-step:visible').getByRole('link',{name:'Propose a time',exact:true}).click();
     await sheet().getByRole('button',{name:'Propose time',exact:true}).waitFor();
     assert.equal(await sheet().getByText('We proposed',{exact:true}).count(),0);
+    // A new request starts at the usual tour time (the active tour schedule's, else 9–10 AM).
+    const usual=await defaultTourTime();
+    assert.deepEqual([await sheet().locator('[name=start]').inputValue(),await sheet().locator('[name=end]').inputValue()],[usual.start,usual.end]);
     await sheet().locator('[name=date]').fill('2029-01-14');
     await sheet().getByRole('button',{name:'Propose time',exact:true}).click();
     await page.getByText('Time proposed. They were emailed it to accept.',{exact:true}).waitFor();

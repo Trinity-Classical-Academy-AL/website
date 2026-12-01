@@ -2,7 +2,7 @@ import type { AstroGlobal } from 'astro';
 import { runActions, toastFrom } from '../actions.ts';
 import { csrfToken } from '../security.ts';
 import {
-	AUDIENCES, CALENDAR_TYPES, CAMPUS, TYPE_DEFAULTS, addTourSlot, staffCancelHold, calendarPeople, chicagoToday, deleteEvent, deleteTourSeries, deleteTourSeriesFrom, deleteTourSlot, skipTourSeriesDate, listCalendar, listSeries, listSignups, saveCalendarEvent, saveFlyerBytes, saveSeries, updateTourSlot,
+	AUDIENCES, CALENDAR_TYPES, CAMPUS, FALLBACK_TOUR_TIME, TYPE_DEFAULTS, defaultTourTime, addTourSlot, staffCancelHold, calendarPeople, chicagoToday, deleteEvent, deleteTourSeries, deleteTourSeriesFrom, deleteTourSlot, skipTourSeriesDate, listCalendar, listSeries, listSignups, saveCalendarEvent, saveFlyerBytes, saveSeries, updateTourSlot,
 	adoptIntoSeries, createEventSeries, deleteEventOccurrence, deleteEventSeriesFrom, detachEventOccurrence, detachSeriesOccurrence, getEventSeries, restoreEventSeriesDate, splitSeries, updateEventSeries, updateEventSeriesFrom,
 	type CalendarItem, type CalendarType, type ScheduleSeries,
 } from '@tca/school';
@@ -150,13 +150,15 @@ async function calendarActions(Astro: AstroGlobal, after: { saved: (date: string
 	return { result, draft: draft as Record<string, string> | null, draftAudience: draftAudience as string[] | null };
 }
 
-function formValues(editing: CalendarItem | null, sheetType: CalendarType, newDate: string, d: Record<string, string> | null, draftAudience: string[] | null, series: ScheduleSeries | null = null) {
+function formValues(editing: CalendarItem | null, sheetType: CalendarType, newDate: string, d: Record<string, string> | null, draftAudience: string[] | null, series: ScheduleSeries | null = null, tourTime = FALLBACK_TOUR_TIME) {
 	const defaults = TYPE_DEFAULTS[sheetType];
 	const tour = sheetType === 'tour' || sheetType === 'interview';
 	return {
 		id: editing?.id ?? '', title: d?.title ?? editing?.title ?? (sheetType === 'school_day' ? 'No school' : ''),
 		date: d?.date ?? editing?.date ?? newDate,
-		start: d?.start ?? editing?.start ?? (tour ? '09:00' : '18:00'), end: d?.end ?? editing?.end ?? (tour ? '10:00' : '19:30'),
+		// A new tour starts at the usual tour time (the active tour schedule's); interviews at 9–10.
+		start: d?.start ?? editing?.start ?? (sheetType === 'tour' ? tourTime.start : tour ? FALLBACK_TOUR_TIME.start : '18:00'),
+		end: d?.end ?? editing?.end ?? (sheetType === 'tour' ? tourTime.end : tour ? FALLBACK_TOUR_TIME.end : '19:30'),
 		allDay: d ? d.allDay === 'on' : editing?.allDay ?? defaults.allDay,
 		audience: draftAudience ?? editing?.audience ?? defaults.audience,
 		rsvp: d ? d.rsvp === 'on' : editing ? editing.signup === 'rsvp' : defaults.signup === 'rsvp',
@@ -221,7 +223,7 @@ export async function loadCalendar(Astro: AstroGlobal) {
 	const sheetType: CalendarType = editing ? editing.type : (CALENDAR_TYPES.some((item) => item.value === params.get('type')) ? params.get('type') as CalendarType : 'gathering');
 	const series = await seriesFor(editing);
 	if (series && editing?.source === 'tour') { editing.start = series.start.slice(0, 5); editing.end = series.end.slice(0, 5); editing.capacity = series.capacity; editing.published = series.published; }
-	const form = formValues(editing, sheetType, newDate, draft, draftAudience, series);
+	const form = formValues(editing, sheetType, newDate, draft, draftAudience, series, !editing && sheetType === 'tour' ? await defaultTourTime(today) : FALLBACK_TOUR_TIME);
 	const people = editing && editing.signup !== 'none' ? await calendarPeople(editing) : [];
 	const link = (changes: Record<string, string>) => {
 		const url = new URL(Astro.url);

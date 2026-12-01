@@ -14,6 +14,7 @@ import { formatChicago, type OpenTourRequest } from '@tca/school';
 interface Props { request: OpenTourRequest; csrf: string; openUrl: string; closeUrl: string; error?: string; draft?: Record<string, string> }
 const { request, csrf, openUrl, closeUrl, error, draft = {} } = Astro.props;
 const { proposed, booked, state } = request;
+// Starts from this tour's time, else the usual tour time (the active tour schedule's).
 const value = (key: 'date' | 'start' | 'end', fallback: string) => draft[key] || proposed?.[key] || booked?.[key] || fallback;
 const people = `${request.headCount} ${request.headCount === 1 ? 'person' : 'people'}`;
 const asked = formatChicago(request.createdAt, false);
@@ -41,8 +42,8 @@ const propose = state === 'proposed' || state === 'booked' ? 'Propose new time' 
 			{state === 'booked' && <input type="hidden" name="booked" value="1" />}
 			<label class="field"><span class="lbl">Date</span><input class="inp" type="date" name="date" value={value('date', '')} required /></label>
 			<div class="f2">
-				<label class="field"><span class="lbl">Starts</span><input class="inp" type="time" name="start" value={value('start', '09:00')} required /></label>
-				<label class="field"><span class="lbl">Ends</span><input class="inp" type="time" name="end" value={value('end', '10:00')} required /></label>
+				<label class="field"><span class="lbl">Starts</span><input class="inp" type="time" name="start" value={value('start', request.time.start)} required /></label>
+				<label class="field"><span class="lbl">Ends</span><input class="inp" type="time" name="end" value={value('end', request.time.end)} required /></label>
 			</div>
 			<label class="field"><span class="lbl">Message (optional)</span><textarea class="inp" name="message" rows="3">{draft.message ?? ''}</textarea></label>
 			{state === 'booked'

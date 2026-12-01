@@ -265,6 +265,22 @@ if (!process.execArgv.includes('--experimental-test-module-mocks')) {
   assert.equal((await accountOf(f.families[2])).tourId,null);
   assert.deepEqual(calls,[]);
  });
+ test('the tour sheet starts new requests at the usual tour time, and existing tours at their own time', async t => {
+  const f=await fixture(t); t.after(cleanAugust);
+  // The active published tour schedule sets the usual time; with none running, 9–10 AM.
+  assert.deepEqual(await s.defaultTourTime('2099-06-01'),{start:'09:00',end:'10:00'},'no schedule running');
+  await f.rule({start:'08:10',end:'09:00',startsOn:'2099-06-01',endsOn:'2099-06-07'});
+  await f.rule({start:'13:00',end:'14:00',startsOn:'2099-06-01',endsOn:'2099-06-07',published:false});
+  assert.deepEqual(await s.defaultTourTime('2099-06-01'),{start:'08:10',end:'09:00'});
+  // A new request (no time yet) starts from the usual time.
+  const id=await f.hold();
+  assert.deepEqual((await s.getTourRequest(id)).time,await s.defaultTourTime());
+  // A proposed or booked tour starts from its own time.
+  assert.deepEqual(await s.replyToTourRequest({id,date:'2027-08-23',start:'08:00',end:'08:45',mode:'proposed',message:''}),{ok:true});
+  assert.deepEqual((await s.getTourRequest(id)).time,{start:'08:00',end:'08:45'});
+  assert.deepEqual(await s.replyToTourRequest({id,date:'2027-08-24',start:'10:15',end:'11:00',mode:'confirmed',message:''}),{ok:true});
+  assert.deepEqual((await s.getTourRequest(id)).time,{start:'10:15',end:'11:00'});
+ });
  test('decline and family cancellation select exactly one active owned hold and keep notification order', async t => {
   const f=await fixture(t), id=await f.hold();
   assert.equal(await s.declineTourRequest(id),true);

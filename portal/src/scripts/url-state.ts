@@ -9,6 +9,7 @@ import type { TransitionBeforePreparationEvent } from 'astro:transitions/client'
  */
 let rendered = new URL(location.href);
 let dialogOnly = false;
+let dialogFrom: URL | undefined;
 
 export function withClientState(target: URL, current = new URL(location.href), base = rendered): URL {
 	if (target.origin !== current.origin || target.pathname !== current.pathname || base.pathname !== current.pathname) return target;
@@ -27,12 +28,28 @@ export function withClientState(target: URL, current = new URL(location.href), b
 document.addEventListener('astro:before-preparation', (raw) => {
 	const event = raw as TransitionBeforePreparationEvent;
 	dialogOnly = !!event.info?.portalDialog;
+	dialogFrom = dialogOnly ? new URL(location.href) : undefined;
 	if (event.formData) return;
 	const next = withClientState(event.to);
 	if (next !== event.to) event.to = next;
 });
-// An instant dialog keeps the rendered links, so it keeps the rendered URL too.
-document.addEventListener('astro:page-load', () => {
-	if (!dialogOnly) rendered = new URL(location.href);
+// Record what was rendered when the DOM is swapped, not on page-load: a superseded
+// navigation can still fire page-load after Back/Forward has moved the address bar.
+// An instant dialog keeps the rendered links, so only the params that navigation
+// itself changed (`confirm`, `new`, …) count as rendered; never typed client state.
+document.addEventListener('astro:after-swap', () => {
+	const now = new URL(location.href);
+	rendered = dialogOnly && dialogFrom && rendered.pathname === now.pathname ? withChanges(rendered, dialogFrom, now) : now;
 	dialogOnly = false;
+	dialogFrom = undefined;
 });
+
+function withChanges(base: URL, from: URL, to: URL): URL {
+	const next = new URL(base);
+	for (const key of new Set([...from.searchParams.keys(), ...to.searchParams.keys()])) {
+		const value = to.searchParams.get(key);
+		if (value === from.searchParams.get(key)) continue;
+		if (value === null) next.searchParams.delete(key); else next.searchParams.set(key, value);
+	}
+	return next;
+}

@@ -95,7 +95,7 @@ const beaContext = await contextFor(seed.cookies.bea);
 const stolen = await beaContext.request.get(`${base}/g/documents/file?id=${seed.privateDoc}`);
 assert.equal(stolen.status(), 404);
 const signedOutFile = await (await browser.newContext()).request.get(`${base}/g/documents/file?id=${seed.privateDoc}`);
-assert.ok(signedOutFile.status() === 302 || signedOutFile.status() === 401 || signedOutFile.url().endsWith('/'));
+assert.ok(signedOutFile.status() === 302 || signedOutFile.status() === 401 || new URL(signedOutFile.url()).pathname === '/');
 await adaContext.close();
 await beaContext.close();
 

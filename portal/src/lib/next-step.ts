@@ -110,18 +110,21 @@ export function nextStep(row: DirectoryFamily, interview: { date: string; when: 
 		};
 	}
 
+	// A request for another tour time: staff propose (or book) it from the tour sheet, opened on this page (?tour=1).
+	const tourSheet = row.account?.tourRequestId ? '?tour=1' : '/admin/calendar/rsvps?show=reply';
 	if (row.tour === 'Time requested') return {
 		key: 'propose', tone: 'act',
 		title: 'Asked for a tour time',
-		detail: 'They asked for a tour at a time we don’t offer. Propose one that works.',
-		primary: { kind: 'link', label: 'Propose a time', href: '/admin/calendar/rsvps' },
+		detail: 'They asked for a tour at a time we don’t offer. Propose one that works, or book it if they’ve already agreed.',
+		primary: { kind: 'link', label: 'Propose a time', href: tourSheet },
 	};
 
-	// We already proposed a time: the family accepts it on the Tour page (or writes back). Nothing for staff to do.
+	// We already proposed a time: the family accepts it on the Tour page. If they write back with another, staff change it here.
 	if (row.tour.startsWith('Time proposed')) return {
 		key: 'waiting', tone: 'wait',
 		title: row.tour === 'Time proposed' ? 'Tour time proposed' : `Tour time proposed: ${row.tour.replace(/^Time proposed:\s*/, '')}`,
-		detail: 'We suggested a time. Waiting for them to accept it in the portal or reply.',
+		detail: 'Waiting for them to accept it in the portal. If they ask for another time, change it or book it here.',
+		primary: { kind: 'link', label: 'Change time', href: tourSheet },
 	};
 
 	if (open.length) {

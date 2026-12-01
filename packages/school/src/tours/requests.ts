@@ -51,6 +51,35 @@ export async function requestOtherTourTime(input: {
 	return { ok: true };
 }
 
+export type OpenTourRequest = {
+	id: string; familyId: string; name: string; email: string; phone: string; headCount: number; note: string;
+	otherTime: string; createdAt: string; status: 'new' | 'contacted' | 'proposed';
+	/** The time staff proposed (YYYY-MM-DD, HH:MM), when status is 'proposed'. */
+	proposed: { date: string; start: string; end: string; when: string } | null;
+};
+
+/** One request for another tour time that staff can still answer: needs a time, or a time is proposed and not yet accepted. */
+export async function getTourRequest(id: string): Promise<OpenTourRequest | null> {
+	await dbReady();
+	if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+	const [row] = await db()`
+		select id, family_id, family_name, email, phone, head_count, note, other_time, created_at, status,
+			proposed_date::text as proposed_date, proposed_start, proposed_end
+		from tour_holds where id = ${id} and kind = 'other' and status in ('new', 'contacted', 'proposed')
+	`;
+	if (!row) return null;
+	const proposed = row.status === 'proposed' && row.proposed_date
+		? { date: String(row.proposed_date), start: String(row.proposed_start || '').slice(0, 5), end: String(row.proposed_end || '').slice(0, 5), when: '' }
+		: null;
+	if (proposed) proposed.when = formatTourWhen(proposed.date, proposed.start, proposed.end);
+	return {
+		id: String(row.id), familyId: String(row.family_id ?? ''), name: String(row.family_name || row.email), email: String(row.email), phone: String(row.phone ?? ''),
+		headCount: Number(row.head_count ?? 1), note: String(row.note ?? ''), otherTime: String(row.other_time ?? ''),
+		createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at ?? ''),
+		status: String(row.status) as OpenTourRequest['status'], proposed,
+	};
+}
+
 export async function replyToTourRequest(input: {
 	id: string;
 	date: string;

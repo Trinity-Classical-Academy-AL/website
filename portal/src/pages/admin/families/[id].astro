@@ -9,6 +9,7 @@ import PageHeader from '../../../components/ui/PageHeader.astro';
 import Toast from '../../../components/ui/Toast.astro';
 import StudentSheet from '../../../components/pages/family/StudentSheet.astro';
 import GuardianSheet from '../../../components/pages/family/GuardianSheet.astro';
+import TourRequestSheet from '../../../components/pages/tour/TourRequestSheet.astro';
 import PortalLayout from '../../../layouts/PortalLayout.astro';
 import Icon from '../../../components/ui/Icon.astro';
 import Sheet from '../../../components/ui/Sheet.astro';
@@ -57,7 +58,7 @@ const events: TimelineEntry[] = [
 		</Fragment>
 	</PageHeader>
 	{toast && <Toast>{toast}</Toast>}
-	{error && <p class="alert alert-err" role="alert">{error}</p>}
+	{error && !page.tourRequest && <p class="alert alert-err" role="alert">{error}</p>}
 	{step && !enrolled && step.key !== 'none' && <NextStepCard step={step} csrf={csrf} />}
 	<div class="dgrid">
 		<div class="dcol">
@@ -135,6 +136,7 @@ const events: TimelineEntry[] = [
 			<SheetFooter><span class="grow"></span><a class="btn btn-s" href={self}>Cancel</a><button class="btn btn-p" data-busy="Saving…">Save</button></SheetFooter>
 		</form>
 	</Sheet>}
+	{page.tourRequest && <TourRequestSheet slot="overlay" request={page.tourRequest} csrf={csrf} error={error} draft={page.tourDraft} openUrl={`${self}?tour=1`} closeUrl={self} />}
 	<StudentSheet slot="overlay" view={page} />
 	<GuardianSheet slot="overlay" view={page} />
 	<div slot="overlay"><ConfirmDialog overlay={{ "class": "ov", "hidden": !confirmingEnroll }} dialog={{ "class": "dlg", "role": "alertdialog", "aria-modal": "true", "aria-label": "Mark enrolled" }} openUrl={`${self}?enroll=1`} closeUrl={self}><h2 class="h2">Mark {subject.name || 'this family'} as enrolled?</h2><p class="soft">They’ll see the Family section of the portal. Add students afterward.</p><div class="acts" style="justify-content:flex-end"><a class="btn btn-s" href={self}>Cancel</a><form method="post" data-enhance data-optimistic="close-sheet"><input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="enroll" /><button class="btn btn-p">Mark enrolled</button></form></div></ConfirmDialog></div>

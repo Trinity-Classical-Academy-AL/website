@@ -66,7 +66,7 @@ export {
 export { TOUR_STATUSES, formatTourClock, formatTourWhen, slotTypeLabel, type TourStatus } from './tours/model.ts';
 export { familyTourView, type FamilySlot, type FamilyHold } from './tours/family.ts';
 export { saveSlotBooking, cancelTourHold, staffCancelHold, listAdminTours, setTourHoldStatus, tourHoldsCsv, type AdminTourRow } from './tours/holds.ts';
-export { requestOtherTourTime, acceptProposedHold, replyToTourRequest, declineTourRequest } from './tours/requests.ts';
+export { requestOtherTourTime, acceptProposedHold, replyToTourRequest, declineTourRequest, getTourRequest, type OpenTourRequest } from './tours/requests.ts';
 export { addTourSlot, ensureTourSlots, listTourSlotSummary, updateTourSlot, deleteTourSlot } from './tours/slots.ts';
 export { INTERESTS, createInquiry, listInquiries, setInquiryStatus, inquiriesCsv, type InquiryRow } from './inquiries.ts';
 export {

@@ -130,6 +130,32 @@ if (!process.execArgv.includes('--experimental-test-module-mocks')) {
   const future=(await s.listTourSlotSummary({today})).find(x=>x.seriesId===rule && x.date==='2027-01-03');
   assert.deepEqual(await s.replyToTourRequest({...input,id:pending,date:future.date,start:future.start,end:future.end,mode:'confirmed'}),{ok:true});
  });
+ test('staff change a proposed time (family wrote back) or book it outright; each sends one family email', async t => {
+  const f=await fixture(t), id=await f.hold();
+  assert.equal((await s.getTourRequest(id)).proposed,null,'needs a time');
+  assert.equal(await s.getTourRequest('not-a-uuid'),null);
+  assert.deepEqual(await s.replyToTourRequest({id,date:'2027-01-06',start:'03:00',end:'03:30',mode:'proposed',message:''}),{ok:true});
+  assert.deepEqual((await s.getTourRequest(id)).proposed,{date:'2027-01-06',start:'03:00',end:'03:30',when:s.formatTourWhen('2027-01-06','03:00','03:30')});
+  // The family emailed asking for another day: proposing again replaces the time and emails them the new one, nothing else.
+  calls.length=0;
+  assert.deepEqual(await s.replyToTourRequest({id,date:'2027-01-13',start:'08:00',end:'08:45',mode:'proposed',message:'Here is the 13th'}),{ok:true});
+  assert.deepEqual(calls,[['email',{to:'routed@example.com',subject:'A tour time to confirm',template:'tour.proposed'}]]);
+  const changed=await s.getTourRequest(id);
+  assert.deepEqual([changed.status,changed.proposed.date,changed.proposed.start,changed.proposed.end],['proposed','2027-01-13','08:00','08:45']);
+  assert.equal((await s.db()`select id from tour_slots where slot_date='2027-01-06' and start_time='03:00'`).length,0,'a proposal reserves nothing');
+  // They already agreed by email: book it. One confirmation email; the request is now a booked tour.
+  calls.length=0;
+  assert.deepEqual(await s.replyToTourRequest({id,date:'2027-01-13',start:'08:00',end:'08:45',mode:'confirmed',message:''}),{ok:true});
+  assert.deepEqual(calls,[['email',{to:'routed@example.com',subject:'Your Trinity tour is confirmed',template:'tour.confirmed'}]]);
+  const [hold]=await s.db()`select * from tour_holds where id=${id}`; f.slots.push(hold.slot_id);
+  assert.deepEqual([hold.kind,hold.status],['slot','confirmed']);
+  assert.equal(await s.getTourRequest(id),null,'a booked tour is no longer an open request');
+  calls.length=0;
+  assert.deepEqual(await s.replyToTourRequest({id,date:'2027-01-20',start:'08:00',end:'08:45',mode:'proposed',message:''}),{ok:false,error:'That request is no longer open.'});
+  assert.deepEqual(calls,[]);
+  const declined=await f.hold(); await s.declineTourRequest(declined);
+  assert.equal(await s.getTourRequest(declined),null);
+ });
  test('decline and family cancellation select exactly one active owned hold and keep notification order', async t => {
   const f=await fixture(t), id=await f.hold();
   assert.equal(await s.declineTourRequest(id),true);

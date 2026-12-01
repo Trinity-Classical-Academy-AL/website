@@ -74,7 +74,7 @@ export async function listFamilyAccounts() {
 			coalesce((select array_agg(c.first_name order by c.position, c.first_name) from (select id, family_id, name as first_name, grade, school_year, position from children where kind = 'prospective') c where c.family_id = f.id), '{}') as children,
 			coalesce((select array_agg(s.name order by s.name) from (select id, family_id, name, grade, teacher from children where kind = 'student') s where s.family_id = f.id), '{}') as students,
 			b.slot_date::text as slot_date, b.start_time, b.end_time, b.id as booking_id,
-			r.status as request_status, r.proposed_date::text as proposed_date, r.proposed_start, r.proposed_end
+			r.id as request_id, r.status as request_status, r.proposed_date::text as proposed_date, r.proposed_start, r.proposed_end
 		from families f
 		left join lateral (
 			select h.id, s.slot_date, s.start_time, s.end_time
@@ -84,7 +84,7 @@ export async function listFamilyAccounts() {
 		) b on true
 		-- The newest open request for another time: new/contacted wait on staff; proposed waits on the family.
 		left join lateral (
-			select h.status, h.proposed_date, h.proposed_start, h.proposed_end from tour_holds h
+			select h.id, h.status, h.proposed_date, h.proposed_start, h.proposed_end from tour_holds h
 			where h.family_id = f.id and h.kind = 'other' and h.status <> 'cancelled'
 			order by h.created_at desc limit 1
 		) r on true
@@ -101,6 +101,8 @@ export async function listFamilyAccounts() {
 			children: [...(row.students as string[]), ...(row.children as string[])].filter((name, index, all) => name && all.indexOf(name) === index),
 			tour: row.booking_id ? (row.slot_date ? `Booked ${formatTourWhen(String(row.slot_date), String(row.start_time), String(row.end_time))}` : 'Booked') : requestLabel(row),
 			tourDate: row.slot_date ? String(row.slot_date) : null,
+			/** The open request for another time (needs a time, or a time proposed), when no tour is booked: staff propose or book from it. */
+			tourRequestId: !row.booking_id && row.request_id ? String(row.request_id) : null,
 			/** Has a child enrolled for this school year or later. */
 			enrolled: Boolean(row.enrolled),
 		};

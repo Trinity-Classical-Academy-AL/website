@@ -1,0 +1,53 @@
+---
+import Sheet from '../../ui/Sheet.astro';
+import SheetHeader from '../../ui/SheetHeader.astro';
+import SheetBody from '../../ui/SheetBody.astro';
+import SheetFooter from '../../ui/SheetFooter.astro';
+import { formatChicago, type OpenTourRequest } from '@tca/school';
+
+/**
+ * Answer a request for another tour time (lib/pages/tour-request.ts): propose a
+ * time, or book it when the family already agreed. Once a time is proposed the
+ * same sheet changes it. Posts `tour-reply` / `tour-decline`.
+ */
+interface Props { request: OpenTourRequest; csrf: string; openUrl: string; closeUrl: string; error?: string; draft?: Record<string, string> }
+const { request, csrf, openUrl, closeUrl, error, draft = {} } = Astro.props;
+const proposed = request.proposed;
+const value = (key: 'date' | 'start' | 'end', fallback: string) => draft[key] || proposed?.[key] || fallback;
+const people = `${request.headCount} ${request.headCount === 1 ? 'person' : 'people'}`;
+---
+<Sheet openUrl={openUrl} closeUrl={closeUrl} dialog={{ role: 'dialog', 'aria-modal': 'true', 'aria-label': proposed ? 'Change tour time' : 'Reply to tour request' }}>
+	<form method="post" data-enhance class="cal-form">
+		<button hidden tabindex="-1" aria-hidden="true" name="mode" value="proposed"></button>{/* Enter proposes; booking is always a deliberate click. */}
+		<SheetHeader closeHref={closeUrl}><div class="sh-tt"><h2 class="h2">{request.name}</h2><p class="mute">Asked {formatChicago(request.createdAt, false)} for {request.otherTime || 'another time'}</p></div></SheetHeader>
+		<SheetBody>
+			{error && <p class="alert alert-err" role="alert">{error}</p>}
+			<section class="app-call tour-ask">
+				<div class="app-call-t">
+					<span class="sh-k">Would like to tour</span>
+					<strong>{request.otherTime || 'Another time'}</strong>
+					<span class="mute">{people} · {request.email}{request.phone ? ` · ${request.phone}` : ''}</span>
+					{request.note && <span class="tour-ask-note">“{request.note}”</span>}
+				</div>
+				{proposed && <div class="app-call-t"><span class="sh-k">We proposed</span><span>{proposed.when}</span></div>}
+			</section>
+			<h3 class="sh-k">{proposed ? 'New time' : 'Time'}</h3>
+			<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="tour-reply" /><input type="hidden" name="id" value={request.id} />
+			<label class="field"><span class="lbl">Date</span><input class="inp" type="date" name="date" value={value('date', '')} required /></label>
+			<div class="f2">
+				<label class="field"><span class="lbl">Starts</span><input class="inp" type="time" name="start" value={value('start', '09:00')} required /></label>
+				<label class="field"><span class="lbl">Ends</span><input class="inp" type="time" name="end" value={value('end', '10:00')} required /></label>
+			</div>
+			<label class="field"><span class="lbl">Message (optional)</span><textarea class="inp" name="message" rows="3">{draft.message ?? ''}</textarea></label>
+			<p class="mute small"><strong>{proposed ? 'Propose new time' : 'Propose time'}</strong> emails {request.email} the time to accept in the portal{proposed ? ', replacing the one we proposed' : ''}. <strong>Book it</strong> confirms the tour now and emails them the confirmation. Use it when they’ve already agreed.</p>
+		</SheetBody>
+		<SheetFooter>
+			<button class="btn btn-gd btn-sm" form="decline-request" type="submit">Decline</button>
+			<span class="grow"></span>
+			<a class="btn btn-s btn-sm" href={closeUrl}>Cancel</a>
+			<button class="btn btn-s btn-sm" name="mode" value="confirmed" data-busy="Booking…">Book it</button>
+			<button class="btn btn-p btn-sm" name="mode" value="proposed" data-busy="Sending…">{proposed ? 'Propose new time' : 'Propose time'}</button>
+		</SheetFooter>
+	</form>
+	<form id="decline-request" method="post" data-enhance hidden data-confirm={`Decline this request? We email ${request.email} that the time doesn’t work.`} data-confirm-yes="Decline and email" data-confirm-danger><input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="tour-decline" /><input type="hidden" name="id" value={request.id} /></form>
+</Sheet>

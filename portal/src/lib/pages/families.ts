@@ -3,8 +3,9 @@ import {
 	addFamilyNote, addIncomingNote, csvResponse, formatChicago, incomingActivity, incomingDate, listFamilyAccounts, listFamilyActivity, listIncoming, listJoinRequests,
 	listUpdateSignups, listHiddenFamilies, markContacted, markProspectEmailed, toCsv,
 	listApplications, syncApplications, type Application, type FamilyAccount, type IncomingRow,
-	createTeacherApplication, db, resendClassReachLink, setApplicationStatus,
+	createTeacherApplication, db, resendClassReachLink, setApplicationStatus, getTourRequest,
 } from '@tca/school';
+import { tourRequestActions, withParams } from './tour-request.ts';
 import { ACTION_KEYS, STEP_KEYS, nextStep, type NextStep, type StepKey } from '../next-step.ts';
 import { runActions } from '../actions.ts';
 import { csrfToken } from '../security.ts';
@@ -199,11 +200,12 @@ export const findFamily = (rows: DirectoryFamily[], key: string | null) => key
 
 export async function loadFamilyDirectory(Astro: AstroGlobal, family: NonNullable<AstroGlobal['locals']['family']>) {
 	const csrf = csrfToken(Astro.cookies, Astro.url.protocol === 'https:');
-	const base = new URL(Astro.url); base.searchParams.delete('family');
+	const base = new URL(Astro.url); for (const key of ['family', 'tour', 'tour-sent']) base.searchParams.delete(key);
 	const closeUrl = base.pathname + base.search;
 	const by = Astro.locals.sessionEmail || family.email || family.name;
 	const saved = <T extends object>(result: T | { error: string } | { skipped: string }) =>
 		'error' in result ? { error: result.error } : 'skipped' in result ? { error: 'Contact updates are available in production.' } : { redirect: closeUrl };
+	const tourDraft: Record<string, string> = {};
 	const result = await runActions(Astro, {
 		'email-account': async (form) => saved(await markProspectEmailed(String(form.get('id') || ''), by)),
 		emailed: async (form) => saved(await markContacted(String(form.get('id') || ''), by, 'emailed')),
@@ -215,6 +217,8 @@ export async function loadFamilyDirectory(Astro: AstroGlobal, family: NonNullabl
 			return 'error' in outcome ? outcome : { redirect: Astro.url.pathname + Astro.url.search };
 		},
 		...nextStepActions(Astro, by),
+		// The family's tour request sheet (?family=…&tour=1): back to their sheet after.
+		...tourRequestActions((sent) => withParams(Astro.url, { tour: '', 'tour-sent': sent }), tourDraft),
 		// Marks every open inquiry of the family at once.
 		contacted: async (form) => {
 			for (const id of form.getAll('id').map(String)) {
@@ -264,6 +268,9 @@ export async function loadFamilyDirectory(Astro: AstroGlobal, family: NonNullabl
 	const selected = findFamily(rows, params.get('family'));
 	const focus = selected?.inquiries.find((row) => row.status === 'new') ?? selected?.inquiries[0] ?? null;
 	const feed = selected ? await familyFeed(selected) : [];
+	// "Propose a time" / "Change time" on the family's next step opens their tour request in place of the sheet.
+	const tourRequestId = params.get('tour') === '1' ? selected?.account?.tourRequestId : null;
+	const tourRequest = tourRequestId ? await getTourRequest(tourRequestId) : null;
 	const href = (changes: Record<string, string>) => {
 		const url = new URL(base);
 		for (const [key, value] of Object.entries(changes)) value ? url.searchParams.set(key, value) : url.searchParams.delete(key);
@@ -271,7 +278,7 @@ export async function loadFamilyDirectory(Astro: AstroGlobal, family: NonNullabl
 	};
 	return {
 		csrf, error: result.error, by, tab, stage, filter, activity, contacted, q, next,
-		visible, selected, focus, feed, href, closeUrl, joining,
+		visible, selected, focus, feed, href, closeUrl, joining, tourRequest, tourDraft,
 		stepOf: (row: DirectoryFamily) => steps.get(row.key)!,
 		// How many families need the office, by step (for the list's filter).
 		stepCounts: Object.fromEntries(STEP_KEYS.map((item) => [item.value, rows.filter((row) => row.stage !== 'enrolled' && steps.get(row.key)!.key === item.value).length])) as Record<StepKey, number>,

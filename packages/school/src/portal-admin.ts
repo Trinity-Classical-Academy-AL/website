@@ -7,7 +7,7 @@ import { routeEmail } from './accounts.ts';
 import type { Result } from './result.ts';
 import { slotTypeLabel } from './tours/model.ts';
 export { updateTourSlot, deleteTourSlot, skipTourSeriesDate, deleteTourSeries, type SlotFields } from './tours/slots.ts';
-export { replyToTourRequest, declineTourRequest, acceptProposedHold } from './tours/requests.ts';
+export { replyToTourRequest, declineTourRequest, acceptProposedHold, getTourRequest, type OpenTourRequest } from './tours/requests.ts';
 
 export type ProspectChild = { id: string; firstName: string; grade: string; schoolYear: string };
 

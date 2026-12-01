@@ -1,4 +1,4 @@
-import { chicagoToday, listSeries } from '../scheduling/schedule-series.ts';
+import { chicagoToday, listSeries, type ScheduleSeries } from '../scheduling/schedule-series.ts';
 import { formatTourClock, slotTypeLabel } from './model.ts';
 import { listTourSlotSummary } from './slots.ts';
 
@@ -15,6 +15,17 @@ export async function publishedTourSummary() {
 	if (!rules.length) return null;
 	const days = [...new Set(rules.flatMap(r => r.weekdays))].sort((a, b) => a - b);
 	return { when: days.map(d => DAY_NAMES[d]).join(' & '), time: tourClockRange(rules[0].start, rules[0].end), note: TOUR_NOTE };
+}
+/** Used when there's no active published tour schedule. */
+export const FALLBACK_TOUR_TIME = { start: '09:00', end: '10:00' };
+/** The usual tour time: the active published tour schedule's (as the portal home shows), else 9–10 AM. */
+export function tourTimeFrom(rules: Pick<ScheduleSeries, 'type' | 'published' | 'endsOn' | 'start' | 'end'>[], today = chicagoToday()): { start: string; end: string } {
+	const rule = rules.find(r => r.published && r.type === 'tour' && r.endsOn >= today);
+	return rule ? { start: rule.start.slice(0, 5), end: rule.end.slice(0, 5) } : { ...FALLBACK_TOUR_TIME };
+}
+/** New tour times and replies to tour requests start from this. */
+export async function defaultTourTime(today = chicagoToday()) {
+	return tourTimeFrom(await listSeries(), today);
 }
 export async function websiteTourSlots(today = chicagoToday()) {
 	const [all, summary] = await Promise.all([listTourSlotSummary({ publicOnly: true, today }), publishedTourSummary()]);

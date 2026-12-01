@@ -29,8 +29,22 @@ test('next step: one clear action per situation', async () => {
 	assert.equal(step(row({ stage: 'applied', applications: [app('accepted')] })).key, 'resend');
 	assert.equal(step(row({ stage: 'applied', applications: [app('declined')] })).key, 'none', 'closed applications ask nothing');
 	assert.equal(step(row({ stage: 'account', tour: 'Time requested' })).key, 'propose');
-	assert.equal(step(row({ stage: 'account', tour: 'Time proposed: Thursday, December 3, 2026, 9:00 AM–10:00 AM' })).key, 'waiting', 'once we propose a time, there’s nothing for staff to do');
+	assert.equal(step(row({ stage: 'account', tour: 'Time proposed: Thursday, December 3, 2026, 9:00 AM–10:00 AM' })).key, 'waiting', 'once we propose a time, it waits on the family');
+	// The office can always change a proposed time (the family wrote back with another) or book it, from the family's own tour sheet.
+	const account = { id: 'f1', tourId: 'h1' };
+	assert.deepEqual(step(row({ stage: 'account', account, tour: 'Time proposed: Thursday, December 3, 2026, 9:00 AM–10:00 AM' })).primary, { kind: 'link', label: 'Change time', href: '?tour=1' });
+	assert.deepEqual(step(row({ stage: 'account', account, tour: 'Time requested' })).primary, { kind: 'link', label: 'Propose a time', href: '?tour=1' });
+	assert.equal(step(row({ stage: 'account', tour: 'Time proposed' })).primary.href, '/admin/calendar/rsvps?show=reply', 'no request id: the RSVPs list');
 	assert.equal(step(row({ stage: 'tour', tour: 'Booked Thu, Dec 3 · 9:00 AM' })).title, 'Tour booked: Thu, Dec 3 · 9:00 AM');
+	assert.equal(step(row({ stage: 'tour', tour: 'Booked Thu, Dec 3 · 9:00 AM' })).primary, undefined, 'a past or unknown booking has nothing to change');
+	// A booked tour can be moved (the family asked for another time) from the same sheet.
+	const booked = step(row({ stage: 'tour', account, tour: 'Booked Thursday, December 3, 2026, 9:00 AM–10:00 AM' }));
+	assert.deepEqual([booked.key, booked.tone, booked.primary], ['waiting', 'wait', { kind: 'link', label: 'Change time', href: '?tour=1' }]);
+	// A cancelled upcoming tour isn't a dead end: the office can propose or book again.
+	const cancelled = step(row({ stage: 'account', account, tour: 'Cancelled: Thursday, December 3, 2026, 9:00 AM–10:00 AM' }));
+	assert.deepEqual([cancelled.key, cancelled.tone], ['waiting', 'wait'], 'shown on the card, not counted as office work');
+	assert.deepEqual([cancelled.title, cancelled.primary], ['Tour cancelled: Thursday, December 3, 2026, 9:00 AM–10:00 AM', { kind: 'link', label: 'Propose a time', href: '?tour=1' }]);
+	assert.equal(step(row({ stage: 'account', inquiries: [inquiry()], account, tour: 'Cancelled: Thursday, December 3, 2026' })).key, 'reply', 'an unanswered message comes first');
 	assert.equal(step(row({ inquiries: [inquiry({ status: 'contacted', contactedAt: at(20) })], lastAt: at(20) })).key, 'followup');
 	assert.equal(step(row({ inquiries: [inquiry({ status: 'contacted', contactedAt: at(3) })], lastAt: at(3) })).key, 'none', 'recently contacted: wait');
 	assert.equal(step(row({ stage: 'updates' })).title, 'On the updates list');

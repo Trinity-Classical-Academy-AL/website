@@ -31,7 +31,7 @@ const profile = row?.account ? `/admin/families/${row.account.id}` : null;
 				{row.phone && <div><dt>Phone</dt><dd><a href={`tel:${row.phone}`}>{row.phone}</a></dd></div>}
 				<div><dt>Stage</dt><dd><span class:list={['badge', row.stage === 'enrolled' ? 'b-green' : 'b-gray']}>{stageLabel(row.stage)}</span>{row.priorYear && <span class="badge b-gray">Prior year</span>}{row.alreadyFamily && <span class="badge b-gray">Already a family</span>}</dd></div>
 				{row.children.length > 0 && <div><dt>Children</dt><dd>{row.children.join(', ')}</dd></div>}
-				{row.tour && <div><dt>Tour</dt><dd>{row.tour}</dd></div>}
+				{row.tour && <div><dt>Tour</dt><dd class="kv-wrap">{row.tour}</dd></div>}
 				<div><dt>Contacted</dt><dd>{row.contactedAt ? `${incomingDate(row.contactedAt)} · ${row.contactedBy || 'Staff'}` : 'Not yet'}</dd></div>
 				<div><dt>First seen</dt><dd>{formatChicago(row.firstAt, false)}</dd></div>
 			</dl>

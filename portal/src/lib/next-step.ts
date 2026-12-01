@@ -110,18 +110,21 @@ export function nextStep(row: DirectoryFamily, interview: { date: string; when: 
 		};
 	}
 
+	// The family's tour (requested, proposed, booked or cancelled): staff propose, book, move or cancel it from the tour sheet, opened on this page (?tour=1).
+	const tourSheet = row.account?.tourId ? '?tour=1' : '/admin/calendar/rsvps?show=reply';
 	if (row.tour === 'Time requested') return {
 		key: 'propose', tone: 'act',
 		title: 'Asked for a tour time',
-		detail: 'They asked for a tour at a time we don’t offer. Propose one that works.',
-		primary: { kind: 'link', label: 'Propose a time', href: '/admin/calendar/rsvps' },
+		detail: 'They asked for a tour at a time we don’t offer. Propose one that works, or book it if they’ve already agreed.',
+		primary: { kind: 'link', label: 'Propose a time', href: tourSheet },
 	};
 
-	// We already proposed a time: the family accepts it on the Tour page (or writes back). Nothing for staff to do.
+	// We already proposed a time: the family accepts it on the Tour page. If they write back with another, staff change it here.
 	if (row.tour.startsWith('Time proposed')) return {
 		key: 'waiting', tone: 'wait',
 		title: row.tour === 'Time proposed' ? 'Tour time proposed' : `Tour time proposed: ${row.tour.replace(/^Time proposed:\s*/, '')}`,
-		detail: 'We suggested a time. Waiting for them to accept it in the portal or reply.',
+		detail: 'Waiting for them to accept it in the portal. If they ask for another time, change it or book it here.',
+		primary: { kind: 'link', label: 'Change time', href: tourSheet },
 	};
 
 	if (open.length) {
@@ -135,7 +138,20 @@ export function nextStep(row: DirectoryFamily, interview: { date: string; when: 
 		};
 	}
 
-	if (row.tour.startsWith('Booked')) return { key: 'waiting', tone: 'wait', title: row.tour === 'Booked' ? 'Tour booked' : `Tour booked: ${row.tour.replace(/^Booked\s*/, '')}`, detail: 'Nothing to do until the tour.' };
+	if (row.tour.startsWith('Booked')) return {
+		key: 'waiting', tone: 'wait', title: row.tour === 'Booked' ? 'Tour booked' : `Tour booked: ${row.tour.replace(/^Booked\s*/, '')}`,
+		...(row.account?.tourId
+			? { detail: 'Nothing to do until the tour. If they ask for another time, change it here.', primary: { kind: 'link', label: 'Change time', href: '?tour=1' } }
+			: { detail: 'Nothing to do until the tour.' }),
+	};
+
+	// Their upcoming tour was cancelled: set it up again if they still want to visit (they can also book one themselves).
+	if (row.tour.startsWith('Cancelled') && row.account?.tourId) return {
+		key: 'waiting', tone: 'wait',
+		title: `Tour cancelled: ${row.tour.replace(/^Cancelled:\s*/, '')}`,
+		detail: 'If they still want to visit, propose a new time or book one.',
+		primary: { kind: 'link', label: 'Propose a time', href: '?tour=1' },
+	};
 
 	const last = row.inquiries.filter((inquiry: IncomingRow) => inquiry.contactedAt).sort((a, b) => Date.parse(b.contactedAt!) - Date.parse(a.contactedAt!))[0];
 	if (last && row.stage !== 'updates' && now - Date.parse(last.contactedAt!) >= 14 * DAY && now - Date.parse(row.lastAt) >= 14 * DAY) return {

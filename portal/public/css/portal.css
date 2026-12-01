@@ -988,6 +988,8 @@ form.chips[data-incoming-filters] .chip{flex:none;white-space:nowrap}
 .kv>div{display:grid;grid-template-columns:96px minmax(0,1fr);gap:12px;align-items:baseline;font-size:14px}
 .kv dt{color:var(--mute);font-size:13px}
 .kv dd{margin:0;display:flex;align-items:center;gap:8px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* a long value (a tour time) wraps instead of being cut at the sheet edge */
+.kv dd.kv-wrap{display:block;white-space:normal;overflow:visible}
 /* activity feed */
 .feed{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
 .feed li{display:flex;flex-direction:column;gap:2px;font-size:14px}

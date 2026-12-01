@@ -74,7 +74,8 @@ export async function listFamilyAccounts() {
 			coalesce((select array_agg(c.first_name order by c.position, c.first_name) from (select id, family_id, name as first_name, grade, school_year, position from children where kind = 'prospective') c where c.family_id = f.id), '{}') as children,
 			coalesce((select array_agg(s.name order by s.name) from (select id, family_id, name, grade, teacher from children where kind = 'student') s where s.family_id = f.id), '{}') as students,
 			b.slot_date::text as slot_date, b.start_time, b.end_time, b.id as booking_id,
-			r.status as request_status, r.proposed_date::text as proposed_date, r.proposed_start, r.proposed_end
+			r.id as request_id, r.status as request_status, r.proposed_date::text as proposed_date, r.proposed_start, r.proposed_end,
+			t.id as tour_id, t.status as tour_status, t.day::text as tour_day, t.start_time as tour_start, t.end_time as tour_end
 		from families f
 		left join lateral (
 			select h.id, s.slot_date, s.start_time, s.end_time
@@ -84,10 +85,19 @@ export async function listFamilyAccounts() {
 		) b on true
 		-- The newest open request for another time: new/contacted wait on staff; proposed waits on the family.
 		left join lateral (
-			select h.status, h.proposed_date, h.proposed_start, h.proposed_end from tour_holds h
+			select h.id, h.status, h.proposed_date, h.proposed_start, h.proposed_end from tour_holds h
 			where h.family_id = f.id and h.kind = 'other' and h.status <> 'cancelled'
 			order by h.created_at desc limit 1
 		) r on true
+		-- The tour staff can act on (getTourRequest): an upcoming booked tour, else an open request, else an upcoming cancelled tour.
+		left join lateral (
+			select h.id, h.status, coalesce(s.slot_date, h.proposed_date) as day, coalesce(s.start_time, h.proposed_start) as start_time, coalesce(s.end_time, h.proposed_end) as end_time
+			from tour_holds h left join tour_slots s on s.id = h.slot_id
+			where h.family_id = f.id and coalesce(s.slot_type, 'tour') in ('tour', 'private_tour')
+				and case when h.status = 'cancelled' then coalesce(s.slot_date, h.proposed_date) >= (now() at time zone 'America/Chicago')::date
+					else h.kind = 'other' or s.slot_date >= (now() at time zone 'America/Chicago')::date end
+			order by h.status <> 'cancelled' desc, h.kind = 'slot' desc, h.created_at desc limit 1
+		) t on true
 		where f.merged_into_id is null and ('prospect' = any(f.roles) or 'guardian' = any(f.roles) or not (f.roles && array['admin', 'staff']::text[]))
 		order by f.created_at desc
 	`;
@@ -99,8 +109,11 @@ export async function listFamilyAccounts() {
 			createdAt: new Date(row.created_at).toISOString(),
 			lastSignInAt: row.last_sign_in_at ? new Date(row.last_sign_in_at).toISOString() : null,
 			children: [...(row.students as string[]), ...(row.children as string[])].filter((name, index, all) => name && all.indexOf(name) === index),
-			tour: row.booking_id ? (row.slot_date ? `Booked ${formatTourWhen(String(row.slot_date), String(row.start_time), String(row.end_time))}` : 'Booked') : requestLabel(row),
+			tour: row.booking_id ? (row.slot_date ? `Booked ${formatTourWhen(String(row.slot_date), String(row.start_time), String(row.end_time))}` : 'Booked') : requestLabel(row)
+				|| (row.tour_status === 'cancelled' ? `Cancelled: ${formatTourWhen(String(row.tour_day), String(row.tour_start || '00:00'), String(row.tour_end || row.tour_start || '00:00'))}` : ''),
 			tourDate: row.slot_date ? String(row.slot_date) : null,
+			/** The tour staff can change from the tour sheet (?tour=1): booked, requested, proposed, or cancelled and still ahead. */
+			tourId: row.tour_id ? String(row.tour_id) : null,
 			/** Has a child enrolled for this school year or later. */
 			enrolled: Boolean(row.enrolled),
 		};

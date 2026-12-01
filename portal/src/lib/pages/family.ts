@@ -4,8 +4,9 @@ import { csrfToken } from '../security.ts';
 import {
 	addFamilyNote, addGuardianEmail, familyTimeline, addIncomingNote, answerJoinRequest, familyTourView, listJoinRequests, getFamily, grantRoles, incomingDate, listFamilyAccounts,
 	listIncoming, listProspectChildren, listApplications, listGuardians, listSignInEmails, listStudents, listUpdateSignups, markContacted, readHouseholdName, 
-	removeStudent, saveHouseholdName, saveStudent,
+	removeStudent, saveHouseholdName, saveStudent, getTourRequest,
 } from '@tca/school';
+import { TOUR_REQUEST_TOASTS, tourRequestActions } from './tour-request.ts';
 import { buildDirectory, familyFeed, interviewDates, nextStepActions } from './families.ts';
 import { nextStep } from '../next-step.ts';
 
@@ -22,8 +23,10 @@ export async function loadFamily(Astro: AstroGlobal, family: NonNullable<AstroGl
 	const by = Astro.locals.sessionEmail || family.email || family.name;
 	const contactSaved = (result: object) => 'error' in result ? { error: String(result.error) }
 		: 'skipped' in result ? { error: 'Contact updates are available in production.' } : { redirect: self };
+	const tourDraft: Record<string, string> = {};
 	const actionResult = await runActions(Astro, {
 		...nextStepActions(Astro, by),
+		...tourRequestActions((sent) => `${self}?tour-sent=${sent}`, tourDraft),
 		student: async (form) => redirectOnSuccess(await saveStudent({
 			familyId: subject.id, id: String(form.get('id') ?? '') || undefined,
 			name: `${String(form.get('first') ?? '')} ${String(form.get('last') ?? '')}`.trim(), grade: String(form.get('grade') ?? ''), teacher: String(form.get('teacher') ?? ''),
@@ -70,18 +73,21 @@ export async function loadFamily(Astro: AstroGlobal, family: NonNullable<AstroGl
 	const focus = directory?.inquiries.find((row) => row.status === 'new') ?? directory?.inquiries[0] ?? null;
 	const feed = directory ? await familyFeed(directory) : [];
 	const step = directory ? nextStep(directory, (await interviewDates()).get(subject.id) ?? null) : null;
+	const tourId = Astro.url.searchParams.get('tour') === '1' ? directory?.account?.tourId : null;
+	const tourRequest = tourId ? await getTourRequest(tourId) : null;
 
 	const grades = ['K', '1', '2', '3', '4', '5', '6', '7', '8'];
 	const sheet = Astro.url.searchParams.get('sheet');
 	const editing = students.find((student) => student.id === Astro.url.searchParams.get('student'));
 	const [editFirst, ...editRest] = (editing?.name ?? '').split(' ');
 	const toast = toastFrom(Astro.url, {
+		...TOUR_REQUEST_TOASTS,
 		saved: 'Student saved.', added: 'Email added.', renamed: 'Family name saved.', merged: 'Families combined.', declined: 'Request declined.',
 		enrolled: () => `${subject.name || 'This family'} is enrolled. Add students below.`,
 	});
 	return {
 		subject, householdName, displayName: householdName || subject.name || subject.email, self, csrf, error: actionResult.error, by, students, emails, guardians, kids, tours, requests, directory, focus, feed, step, activity,
-		grades, sheet, editing, editFirst, editRest, toast,
+		grades, sheet, editing, editFirst, editRest, toast, tourRequest, tourDraft,
 		confirmingEnroll: Astro.url.searchParams.get('enroll') === '1',
 		contactedLabel: `${by} · ${incomingDate(new Date().toISOString())}`,
 	};

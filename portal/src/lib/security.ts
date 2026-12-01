@@ -58,6 +58,12 @@ export function pendingNext(cookies: import('astro').AstroCookies): string | nul
 	return safeNext(cookies.get(AFTER_LOGIN)?.value);
 }
 
+/** Sign-in that returns to this page (pathname + search) once someone has signed in. */
+export function signInRedirect(url: URL): string {
+	const next = safeNext(url.pathname + url.search);
+	return next ? `/?next=${encodeURIComponent(next)}` : '/';
+}
+
 export function landingAfterAuth(cookies: import('astro').AstroCookies, roles: string[], sessionEmail = ''): string {
 	const path = pendingNext(cookies);
 	cookies.delete(AFTER_LOGIN, { path: '/' });

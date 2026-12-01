@@ -4,10 +4,7 @@ import EmptyState from '../../../components/ui/EmptyState.astro';
 import DataTable from '../../../components/ui/DataTable.astro';
 import Row from '../../../components/ui/Row.astro';
 import Icon from '../../../components/ui/Icon.astro';
-import Sheet from '../../../components/ui/Sheet.astro';
-import SheetHeader from '../../../components/ui/SheetHeader.astro';
-import SheetBody from '../../../components/ui/SheetBody.astro';
-import SheetFooter from '../../../components/ui/SheetFooter.astro';
+import TourRequestSheet from '../../../components/pages/tour/TourRequestSheet.astro';
 import Toast from '../../../components/ui/Toast.astro';
 import PortalLayout from '../../../layouts/PortalLayout.astro';
 import { RouteTabs } from '../../../components/RouteTabs.tsx';
@@ -15,31 +12,22 @@ import { FilterSelect } from '../../../components/FilterSelect.tsx';
 import { runActions, toastFrom } from '../../../lib/actions.ts';
 import { csrfToken } from '../../../lib/security.ts';
 import { itemPath } from '../../../lib/pages/calendar.ts';
-import { chicagoToday, declineTourRequest, eventDate, formatChicago, listSignups, replyToTourRequest } from '@tca/school';
+import { TOUR_REQUEST_TOASTS, tourRequestActions } from '../../../lib/pages/tour-request.ts';
+import { chicagoToday, eventDate, getTourRequest, listSignups } from '@tca/school';
 
 /**
  * Everyone who signed up for anything on the calendar: gathering RSVPs, tour
- * bookings, and requests for a tour at another time. A request opens a reply
- * sheet; anything else opens its calendar item.
+ * bookings, and requests for a tour at another time. A request or an upcoming
+ * tour opens its tour sheet (propose, change, book, move or cancel a time);
+ * anything else opens its calendar item.
  */
 export const prerender = false;
 const family = Astro.locals.family;
 if (!family) return Astro.redirect('/');
 const csrf = csrfToken(Astro.cookies, Astro.url.protocol === 'https:');
 const params = Astro.url.searchParams;
-let draft: Record<string, string> = {};
-const result = await runActions(Astro, {
-	reply: async (form) => {
-		draft = Object.fromEntries([...form.entries()].map(([key, value]) => [key, String(value)]));
-		// The school proposes; the family confirms from their portal (or asks again).
-		const sent = await replyToTourRequest({ id: draft.id ?? '', date: draft.date ?? '', start: draft.start ?? '', end: draft.end ?? '', mode: 'proposed', message: draft.message ?? '' });
-		return sent.ok ? { redirect: '/admin/calendar/rsvps?sent=1' } : { error: sent.error };
-	},
-	decline: async (form) => {
-		await declineTourRequest(String(form.get('id') ?? ''));
-		return { redirect: '/admin/calendar/rsvps?declined=1' };
-	},
-});
+const draft: Record<string, string> = {};
+const result = await runActions(Astro, tourRequestActions((sent) => `/admin/calendar/rsvps?tour-sent=${sent}`, draft));
 if ('redirect' in result) return Astro.redirect(result.redirect, result.status);
 
 const today = chicagoToday();
@@ -59,15 +47,19 @@ const rows = all.filter((row) => {
 	return open(row) || !row.date || row.date >= today;
 });
 const needReply = all.filter(open).length;
-const replying = all.find((row) => row.id === params.get('reply') && open(row)) ?? null;
+// A proposed time can still be changed (or booked) until the family accepts it; an upcoming tour can be moved or cancelled.
+const upcomingTour = (row: (typeof all)[number]) => row.kind === 'booking' && ['tour', 'private_tour'].includes(row.slotType) && row.status !== 'cancelled' && row.date >= today;
+const answerable = (row: (typeof all)[number]) => open(row) || (row.kind === 'request' && row.status === 'proposed') || upcomingTour(row);
+const replying = params.get('reply') ? await getTourRequest(params.get('reply')!) : null;
 const clock = (time: string) => time ? new Date(`2000-01-01T${time}:00Z`).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).replace(':00', '').toLowerCase() : '';
 const status = (row: (typeof all)[number]) => row.kind === 'rsvp' ? { label: 'Coming', tone: 'b-green' }
 	: row.kind === 'request' ? ({ new: { label: 'Needs a time', tone: 'b-gold' }, contacted: { label: 'Needs a time', tone: 'b-gold' }, proposed: { label: 'Time proposed', tone: 'b-gray' }, confirmed: { label: 'Scheduled', tone: 'b-green' }, cancelled: { label: 'Declined', tone: 'b-gray' } } as Record<string, { label: string; tone: string }>)[row.status] ?? { label: row.status, tone: 'b-gray' }
 	: ({ new: { label: 'Booked', tone: 'b-green' }, confirmed: { label: 'Confirmed', tone: 'b-green' }, cancelled: { label: 'Cancelled', tone: 'b-gray' } } as Record<string, { label: string; tone: string }>)[row.status] ?? { label: 'Booked', tone: 'b-green' };
 const forWhat = (row: (typeof all)[number]) => row.kind === 'request' && !row.date ? `Tour · asked for ${row.otherTime || 'another time'}` : `${row.itemTitle} · ${row.date ? eventDate(`${row.date}T17:00:00Z`).replace(/, \d{4}$/, '') : ''}${row.start ? ` · ${clock(row.start)}` : ''}`;
-const href = (row: (typeof all)[number]) => open(row) ? `/admin/calendar/rsvps?${new URLSearchParams({ ...Object.fromEntries(params), reply: row.id })}` : row.itemKey ? itemPath(row.itemKey) : '';
-const closeUrl = `/admin/calendar/rsvps${(() => { const next = new URLSearchParams(params); next.delete('reply'); const text = next.toString(); return text ? `?${text}` : ''; })()}`;
-const toast = toastFrom(Astro.url, { sent: 'Reply sent.', declined: 'Request declined.' });
+const listParams = (reply = '') => { const next = new URLSearchParams(params); next.delete('tour-sent'); reply ? next.set('reply', reply) : next.delete('reply'); const text = next.toString(); return `/admin/calendar/rsvps${text ? `?${text}` : ''}`; };
+const href = (row: (typeof all)[number]) => answerable(row) ? listParams(row.id) : row.itemKey ? itemPath(row.itemKey) : '';
+const closeUrl = listParams();
+const toast = toastFrom(Astro.url, TOUR_REQUEST_TOASTS);
 ---
 <PortalLayout title="RSVPs — Calendar — TCA Portal" current="/admin/calendar" roles={family.roles} name={family.name} email={family.email}>
 	<PageHeader>
@@ -79,6 +71,7 @@ const toast = toastFrom(Astro.url, { sent: 'Reply sent.', declined: 'Request dec
 		<Fragment slot="actions"><a class="btn btn-s btn-sm" href="/admin/tours-export"><Icon name="download" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" />Export tours</a></Fragment>
 	</PageHeader>
 	{toast && <Toast>{toast}</Toast>}
+	{result.error && !replying && <p class="alert alert-err" role="alert">{result.error}</p>}
 	<form class="tools" method="get">
 		{show !== 'upcoming' && <input type="hidden" name="show" value={show} />}{kind && <input type="hidden" name="kind" value={kind} />}
 		<label class="srch"><Icon name="search" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" /><input class="inp" name="q" value={params.get('q') ?? ''} placeholder="Search names or events" aria-label="Search names or events" /></label>
@@ -103,36 +96,5 @@ const toast = toastFrom(Astro.url, { sent: 'Reply sent.', declined: 'Request dec
 		</DataTable>
 	)}
 
-	{replying && <Sheet slot="overlay" openUrl={href(replying)} closeUrl={closeUrl} dialog={{ role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Reply to tour request' }}>
-		<form method="post" data-enhance class="cal-form">
-			<SheetHeader closeHref={closeUrl}><div class="sh-tt"><h2 class="h2">{replying.name}</h2><p class="mute">Asked {formatChicago(replying.createdAt, false)} for {replying.otherTime || 'another time'}</p></div></SheetHeader>
-			<SheetBody>
-				{result.error && <p class="alert alert-err" role="alert">{result.error}</p>}
-				<section class="app-call tour-ask">
-					<div class="app-call-t">
-						<span class="sh-k">Would like to tour</span>
-						<strong>{replying.otherTime || 'Another time'}</strong>
-						<span class="mute">Asked {formatChicago(replying.createdAt, false)} · {replying.headCount} {replying.headCount === 1 ? 'person' : 'people'} · {replying.email}{replying.phone ? ` · ${replying.phone}` : ''}</span>
-						{replying.note && <span class="tour-ask-note">“{replying.note}”</span>}
-					</div>
-				</section>
-				<h3 class="sh-k">Propose a time</h3>
-				<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="reply" /><input type="hidden" name="id" value={replying.id} />
-				<label class="field"><span class="lbl">Date</span><input class="inp" type="date" name="date" value={draft.date ?? ''} required /></label>
-				<div class="f2">
-					<label class="field"><span class="lbl">Starts</span><input class="inp" type="time" name="start" value={draft.start ?? '09:00'} required /></label>
-					<label class="field"><span class="lbl">Ends</span><input class="inp" type="time" name="end" value={draft.end ?? '10:00'} required /></label>
-				</div>
-				<label class="field"><span class="lbl">Message (optional)</span><textarea class="inp" name="message" rows="3">{draft.message ?? ''}</textarea></label>
-				<p class="mute small">We email {replying.email} this time. They confirm it in the portal, or ask for another.</p>
-			</SheetBody>
-			<SheetFooter>
-				<button class="btn btn-gd btn-sm" form="decline-request" type="submit">Decline</button>
-				<span class="grow"></span>
-				<a class="btn btn-s btn-sm" href={closeUrl}>Cancel</a>
-				<button class="btn btn-p btn-sm" data-busy="Sending…">Propose time</button>
-			</SheetFooter>
-		</form>
-		<form id="decline-request" method="post" data-enhance hidden data-confirm={`Decline this request? We email ${replying.email} that the time doesn’t work.`} data-confirm-yes="Decline and email" data-confirm-danger><input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="decline" /><input type="hidden" name="id" value={replying.id} /></form>
-	</Sheet>}
+	{replying && <TourRequestSheet slot="overlay" request={replying} csrf={csrf} error={result.error} draft={draft} openUrl={listParams(replying.id)} closeUrl={closeUrl} />}
 </PortalLayout>

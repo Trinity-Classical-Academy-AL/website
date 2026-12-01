@@ -1,0 +1,23 @@
+---
+import EmptyState from '../components/ui/EmptyState.astro';
+import PortalLayout from '../layouts/PortalLayout.astro';
+import HandbookDocument from '../components/pages/handbook/HandbookDocument.astro';
+import { formatChicago, publishedHandbook } from '@tca/school';
+
+/**
+ * The Family Handbook as families read it: the published edition only, one page
+ * with contents, ready to print or save as PDF. No drafts, archives or comments.
+ */
+export const prerender = false;
+const family = Astro.locals.family;
+if (!family) return Astro.redirect('/');
+const handbook = await publishedHandbook();
+---
+<PortalLayout title="Family Handbook — TCA Portal" current="/handbook" roles={family.roles} name={family.name} email={family.email}>
+	<header class="ahead"><div><h1>Handbook</h1></div>{handbook && <div class="acts"><button type="button" class="btn btn-s btn-sm" onclick="window.print()">Print or save PDF</button></div>}</header>
+	{handbook ? (
+		<HandbookDocument title={handbook.edition.title} meta={handbook.edition.publishedAt ? `Updated ${formatChicago(handbook.edition.publishedAt, false)}` : handbook.edition.schoolYear} sections={handbook.sections} />
+	) : (
+		<EmptyState><p class="h3">The handbook isn’t posted yet</p><p class="mute">Check back soon, or ask the office for a copy.</p></EmptyState>
+	)}
+</PortalLayout>

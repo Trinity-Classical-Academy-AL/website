@@ -3,6 +3,7 @@ import { FINANCE_SCHEMA_SQL } from './finance/schema.ts';
 import { CLASSREACH_MATCH_SQL } from './classreach-match-schema.ts';
 import { HIRING_SCHEMA_SQL } from './hiring-schema.ts';
 import { EVENT_SERIES_SCHEMA_SQL } from './event-series-schema.ts';
+import { HANDBOOK_SCHEMA_SQL } from './handbook-schema.ts';
 /** Applied on first use. Safe to run more than once. */
 export const SCHEMA_SQL = `
 create table if not exists settings (
@@ -917,7 +918,7 @@ select gen_random_uuid(), array[3,4], '08:10', '09:00', '2026-12-02'::date, '202
 `;
 
 /** Existing compatibility migrations and backfills; included in the schema version. */
-export const MIGRATION_SQL = INFO_NIGHT_SEED_SQL + TOUR_RULE_SEED_SQL + INCOMING_SCHEMA_SQL + FINANCE_SCHEMA_SQL + CLASSREACH_MATCH_SQL + HIRING_SCHEMA_SQL + EVENT_SERIES_SCHEMA_SQL + `
+export const MIGRATION_SQL = INFO_NIGHT_SEED_SQL + TOUR_RULE_SEED_SQL + INCOMING_SCHEMA_SQL + FINANCE_SCHEMA_SQL + CLASSREACH_MATCH_SQL + HIRING_SCHEMA_SQL + EVENT_SERIES_SCHEMA_SQL + HANDBOOK_SCHEMA_SQL + `
         do $$ begin
           if current_setting('tca.incoming_writes', true) = 'on' then
             ${INCOMING_BACKFILL_SQL}

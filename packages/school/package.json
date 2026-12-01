@@ -5,7 +5,8 @@
   "version": "0.0.1",
   "exports": {
     ".": "./src/index.ts",
-    "./time": "./src/time.ts"
+    "./time": "./src/time.ts",
+    "./handbook-text": "./src/handbook-text.ts"
   },
   "dependencies": {
     "@netlify/blobs": "^10.7.9",

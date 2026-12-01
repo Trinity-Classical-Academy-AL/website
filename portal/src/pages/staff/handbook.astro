@@ -1,0 +1,86 @@
+---
+import PageHeader from '../../components/ui/PageHeader.astro';
+import EmptyState from '../../components/ui/EmptyState.astro';
+import ConfirmDialog from '../../components/ui/ConfirmDialog.astro';
+import Toast from '../../components/ui/Toast.astro';
+import PortalLayout from '../../layouts/PortalLayout.astro';
+import { RouteTabs } from '../../components/RouteTabs.tsx';
+import HandbookDocument from '../../components/pages/handbook/HandbookDocument.astro';
+import CommentsSheet from '../../components/pages/handbook/CommentsSheet.astro';
+import OpenCommentsSheet from '../../components/pages/handbook/OpenCommentsSheet.astro';
+import SectionEditorSheet from '../../components/pages/handbook/SectionEditorSheet.astro';
+import { formatChicago } from '@tca/school';
+import { loadHandbookReview } from '../../lib/pages/handbook.ts';
+
+/**
+ * Family Handbook review, for staff and admins. Tabs switch editions (draft,
+ * published, archived). Staff comment on sections; admins edit the draft, start
+ * next year's draft and publish it. Families read the published edition at /handbook.
+ */
+export const prerender = false;
+const family = Astro.locals.family;
+if (!family) return Astro.redirect('/');
+const page = await loadHandbookReview(Astro, family);
+if (page instanceof Response) return page;
+const { csrf, admin, editable, editions, edition, draft, published, sections, openThreads, changes, removed, href, confirm, toast, error, section, editing, comments } = page;
+const STATUS = { draft: 'Draft', published: 'Published', archived: 'Archived' } as const;
+const tabLabel = (item: (typeof editions)[number]) => `${item.schoolYear || item.title} · ${STATUS[item.status]}`;
+const meta = !edition ? '' : edition.status === 'published' ? `Published ${formatChicago(edition.publishedAt, false)}` : edition.status === 'draft' ? `Draft for ${edition.schoolYear}` : `Archived · ${edition.schoolYear}`;
+const sheetOpen = Boolean(section || editing || comments);
+---
+<PortalLayout title="Family Handbook — TCA Portal" current="/staff/handbook" roles={family.roles} name={family.name} email={family.email}>
+	{toast && <Toast>{toast}</Toast>}
+	<PageHeader>
+		<h1>Family Handbook</h1>
+		<Fragment slot="actions">
+			{edition && <a class="btn btn-s btn-sm" href={href({ comments: '1' })}>Open comments{openThreads.length > 0 && <span class="hb-count">{openThreads.length}</span>}</a>}
+			{edition?.status === 'published' && <a class="btn btn-s btn-sm" href="/handbook" target="_blank" rel="noopener">Family view</a>}
+			{admin && !draft && <form method="post"><input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="start-draft" /><button class="btn btn-p btn-sm" data-busy="Starting…">{published ? 'Start new draft edition' : 'Start a handbook'}</button></form>}
+			{editable && <a class="btn btn-s btn-sm" href={href({ edit: 'new' })}>Add section</a>}
+			{editable && <a class="btn btn-p btn-sm" href={href({ confirm: 'publish' })}>Publish edition</a>}
+		</Fragment>
+		{editions.length > 0 && <RouteTabs slot="tabs" client:load label="Editions" tabs={editions.map((item) => ({ href: `/staff/handbook?edition=${item.id}`, label: tabLabel(item), current: item.id === edition?.id }))} />}
+	</PageHeader>
+	{error && !sheetOpen && <p class="alert alert-err" role="alert">{error}</p>}
+	{!edition ? (
+		<EmptyState><p class="h3">No handbook yet</p><p class="mute">{admin ? 'Start a handbook to add its sections.' : 'An admin can start one.'}</p></EmptyState>
+	) : (
+		<>
+			{edition.status === 'draft' && (removed.length > 0 || admin) && <div class="hb-note">
+				<span>{admin ? 'Only admins can edit and publish. Families don’t see drafts or comments.' : 'Families don’t see drafts or comments.'}</span>
+				{removed.length > 0 && <span class="mute">Removed since {published?.schoolYear}: {removed.map((item) => item.title).join(', ')}</span>}
+				{admin && <a class="btn btn-g btn-sm" href={href({ confirm: 'delete-draft' })}>Delete draft</a>}
+			</div>}
+			{edition.status === 'archived' && <div class="hb-note"><span>Archived edition. Read-only.</span></div>}
+			{sections.length === 0 ? (
+				<EmptyState><p class="h3">No sections yet</p>{editable && <a class="btn btn-p btn-sm" href={href({ edit: 'new' })}>Add section</a>}</EmptyState>
+			) : (
+				<HandbookDocument title={edition.title} meta={meta} sections={sections} review={{ href, editable, changes, editionId: edition.id, csrf }} />
+			)}
+		</>
+	)}
+	<CommentsSheet slot="overlay" view={page} />
+	<OpenCommentsSheet slot="overlay" view={page} />
+	<SectionEditorSheet slot="overlay" view={page} />
+	{editable && edition && (
+		<ConfirmDialog slot="overlay" overlay={{ hidden: confirm !== 'publish' }} dialog={{ role: 'alertdialog' }} openUrl={href({ confirm: 'publish' })} closeUrl={href()}>
+			<h2 class="h2">Publish {edition.title}?</h2>
+			<p class="soft">Families will see it at Handbook right away{published ? `, and ${published.title} moves to Archived` : ''}. No one is emailed.</p>
+			{openThreads.length > 0 && <p class="alert alert-info">{openThreads.length} open {openThreads.length === 1 ? 'comment is' : 'comments are'} still unresolved. They stay with this edition.</p>}
+			<form method="post">
+				<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="publish" /><input type="hidden" name="edition" value={edition.id} />
+				<div class="acts"><a class="btn btn-s" href={href()}>Cancel</a><button class="btn btn-p" data-busy="Publishing…">Publish</button></div>
+			</form>
+		</ConfirmDialog>
+	)}
+	{editable && edition && (
+		<ConfirmDialog slot="overlay" overlay={{ hidden: confirm !== 'delete-draft' }} dialog={{ role: 'alertdialog' }} openUrl={href({ confirm: 'delete-draft' })} closeUrl={href()}>
+			<h2 class="h2">Delete this draft?</h2>
+			<p class="soft">Its sections and comments are deleted. The published edition doesn’t change.</p>
+			<form method="post">
+				<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="delete-draft" /><input type="hidden" name="edition" value={edition.id} />
+				<div class="acts"><a class="btn btn-s" href={href()}>Cancel</a><button class="btn btn-d">Delete draft</button></div>
+			</form>
+		</ConfirmDialog>
+	)}
+</PortalLayout>

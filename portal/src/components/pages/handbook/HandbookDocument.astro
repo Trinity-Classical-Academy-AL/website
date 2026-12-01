@@ -1,0 +1,81 @@
+---
+import Icon from '../../ui/Icon.astro';
+import { renderMarkdown, type HandbookSection } from '@tca/school';
+
+/**
+ * The handbook as one typeset page: a table of contents (jump links) beside the
+ * sections. Families get it plain. In review, each section heading also carries its
+ * open-comment count (opens the comment sheet) and, for an admin on the draft, Edit
+ * and move buttons, plus a New / Changed mark against the published edition.
+ */
+interface Props {
+	title: string;
+	meta: string;
+	sections: HandbookSection[];
+	review?: {
+		href: (extra?: Record<string, string>) => string;
+		editable: boolean;
+		changes: Map<string, 'added' | 'changed' | 'removed'>;
+		editionId: string;
+		csrf: string;
+	};
+}
+const { title, meta, sections, review } = Astro.props;
+const icon = { 'aria-hidden': 'true' as const, width: '15', height: '15', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.75', 'stroke-linecap': 'round' as const, 'stroke-linejoin': 'round' as const };
+const CHANGE = { added: 'New', changed: 'Changed', removed: 'Removed' } as const;
+---
+<div class="hb" data-hb>
+	<nav class="hb-toc" aria-label="Contents">
+		<p class="hb-toc-k">Contents</p>
+		<ol>{sections.map((section) => (
+			<li><a href={`#s-${section.slug}`} data-hb-jump={section.slug}><span>{section.title}</span>{review && section.openComments > 0 && <span class="hb-count" title={`${section.openComments} open ${section.openComments === 1 ? 'comment' : 'comments'}`}>{section.openComments}</span>}</a></li>
+		))}</ol>
+	</nav>
+	<article class="hb-doc">
+		<header class="hb-head">
+			<img src="/assets/img/emblem-green.svg" alt="" width="30" height="30" />
+			<span>Trinity Classical Academy</span>
+			<span class="hb-meta">{meta}</span>
+		</header>
+		<h1 class="hb-title">{title}</h1>
+		{sections.map((section) => (
+			<section class="hb-sec" id={`s-${section.slug}`} data-hb-anchor={section.slug}>
+				<div class="hb-sec-h">
+					<h2>{section.title}</h2>
+					{review && <div class="hb-sec-acts">
+						{review.changes.get(section.slug) && <span class:list={['badge', review.changes.get(section.slug) === 'added' ? 'b-green' : 'b-gold']}>{CHANGE[review.changes.get(section.slug)!]}</span>}
+						<a class:list={['btn btn-s btn-sm hb-cm', section.openComments > 0 && 'has']} href={review.href({ section: section.id })} aria-label={`Comments on ${section.title}`}><Icon name="message" {...icon} />{section.openComments > 0 ? `${section.openComments} open` : 'Comment'}</a>
+						{review.editable && <>
+							<a class="btn btn-s btn-sm" href={review.href({ edit: section.id })}><Icon name="edit" {...icon} />Edit</a>
+							<form method="post" class="hb-move">
+								<input type="hidden" name="csrf" value={review.csrf} /><input type="hidden" name="action" value="move-section" /><input type="hidden" name="edition" value={review.editionId} /><input type="hidden" name="id" value={section.id} />
+								<button class="btn btn-g btn-sm" name="direction" value="up" aria-label={`Move ${section.title} up`} title="Move up" disabled={section === sections[0]}>↑</button>
+								<button class="btn btn-g btn-sm" name="direction" value="down" aria-label={`Move ${section.title} down`} title="Move down" disabled={section === sections[sections.length - 1]}>↓</button>
+							</form>
+						</>}
+					</div>}
+				</div>
+				<div class="hb-body" set:html={renderMarkdown(section.body)} />
+			</section>
+		))}
+	</article>
+</div>
+<script>
+	// Jump links scroll within the copy they're in (the phone copy's ids are renamed).
+	function bindJumps() {
+		for (const root of document.querySelectorAll<HTMLElement>('[data-hb]')) {
+			if (root.dataset.hbBound) continue;
+			root.dataset.hbBound = 'true';
+			root.addEventListener('click', (event) => {
+				const link = (event.target as HTMLElement).closest<HTMLAnchorElement>('[data-hb-jump]');
+				const target = link && root.querySelector<HTMLElement>(`[data-hb-anchor="${CSS.escape(link.dataset.hbJump ?? '')}"]`);
+				if (!link || !target) return;
+				event.preventDefault();
+				target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+				history.replaceState(history.state, '', `#s-${link.dataset.hbJump}`);
+			});
+		}
+	}
+	bindJumps();
+	document.addEventListener('astro:page-load', bindJumps);
+</script>

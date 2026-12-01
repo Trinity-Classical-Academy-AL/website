@@ -87,7 +87,7 @@ export function markdownToPlain(markdown: string): string {
 		.replace(/\n{3,}/g, '\n\n').trim();
 }
 
-/** A URL-safe slug; sections are matched across editions by it. */
+/** A URL-safe slug; sections are matched across versions by it. */
 export function slugify(title: string): string {
 	return String(title ?? '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/&/g, ' and ')
 		.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'section';

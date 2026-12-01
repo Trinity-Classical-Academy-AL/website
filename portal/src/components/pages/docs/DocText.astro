@@ -3,7 +3,7 @@ import SectionEditor from './SectionEditor.astro';
 import { renderMarkdown, type DocSection } from '@tca/school';
 
 /**
- * A document edition as one continuous, numbered text: title block, contents, then
+ * A document version as one continuous, numbered text: title block, contents, then
  * sections separated by light rules. The reader uses it as is. In review, each section
  * carries data hooks for highlights and select-to-comment, and admins on a draft get
  * Edit / ↑ / ↓ beside each heading; the section being edited (`edit.sectionId`, or
@@ -17,7 +17,7 @@ interface Props {
 		href: (extra?: Record<string, string>) => string;
 		editable: boolean;
 		changes: Map<string, 'added' | 'changed' | 'removed'>;
-		editionId: string;
+		versionId: string;
 		csrf: string;
 		edit: { sectionId: string; before: string | null; compareLabel: string; error: string; fieldError: string; cancelHref: string; deleteHref: string } | null;
 	};
@@ -26,7 +26,7 @@ const { title, meta, sections, review } = Astro.props;
 const CHANGE = { added: 'New', changed: 'Changed', removed: 'Removed' } as const;
 const editing = (id: string) => review?.edit?.sectionId === id;
 const edit = review?.edit;
-const editor = (section: DocSection | null) => review && edit ? { section, editionId: review.editionId, csrf: review.csrf, before: edit.before, compareLabel: edit.compareLabel, error: edit.error, fieldError: edit.fieldError, cancelHref: edit.cancelHref, deleteHref: edit.deleteHref } : null;
+const editor = (section: DocSection | null) => review && edit ? { section, versionId: review.versionId, csrf: review.csrf, before: edit.before, compareLabel: edit.compareLabel, error: edit.error, fieldError: edit.fieldError, cancelHref: edit.cancelHref, deleteHref: edit.deleteHref } : null;
 ---
 <article class="sd" data-sd-doc>
 	<header class="sd-top">
@@ -53,7 +53,7 @@ const editor = (section: DocSection | null) => review && edit ? { section, editi
 							<>
 								<a class="sd-act" href={`${review.href({ edit: section.id })}#s-${section.slug}`}>Edit</a>
 								<form method="post" class="sd-move">
-									<input type="hidden" name="csrf" value={review.csrf} /><input type="hidden" name="action" value="move-section" /><input type="hidden" name="edition" value={review.editionId} /><input type="hidden" name="id" value={section.id} />
+									<input type="hidden" name="csrf" value={review.csrf} /><input type="hidden" name="action" value="move-section" /><input type="hidden" name="version" value={review.versionId} /><input type="hidden" name="id" value={section.id} />
 									<button class="sd-act sd-ic" name="direction" value="up" aria-label={`Move ${section.title} up`} title="Move up" disabled={index === 0}>↑</button>
 									<button class="sd-act sd-ic" name="direction" value="down" aria-label={`Move ${section.title} down`} title="Move down" disabled={index === sections.length - 1}>↓</button>
 								</form>

@@ -5,18 +5,18 @@ import { type DocThread } from '@tca/school';
  * Comments beside the document (Google Docs style). On a wide screen the cards sit
  * next to the passage they quote (scripts/doc-review.ts lines them up); on a phone the
  * rail is a side sheet opened from the Comments button. The composer is filled in by
- * selecting text in the document. Archived editions are read-only.
+ * selecting text in the document. Archived versions are read-only.
  */
 interface Props {
 	threads: DocThread[];
 	filter: 'open' | 'resolved' | 'all';
 	counts: { open: number; resolved: number };
 	csrf: string;
-	editionId: string;
+	versionId: string;
 	readOnly: boolean;
 	href: (extra?: Record<string, string>) => string;
 }
-const { threads, filter, counts, csrf, editionId, readOnly, href } = Astro.props;
+const { threads, filter, counts, csrf, versionId, readOnly, href } = Astro.props;
 const who = (item: { authorName: string; authorEmail: string }) => item.authorName || item.authorEmail || 'Someone';
 const back = href(filter !== 'open' ? { filter } : {});
 // "Nov 27" (this year) or "Nov 27, 2025"; the full time is in the title attribute.
@@ -41,7 +41,7 @@ const full = (iso: string) => new Intl.DateTimeFormat('en-US', { dateStyle: 'med
 	<div class="sd-cards" data-sd-cards>
 		{!readOnly && <div class="sd-card sd-compose" data-sd-composer hidden>
 			<form method="post" id="sd-compose-f">
-				<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="comment" /><input type="hidden" name="edition" value={editionId} />
+				<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="comment" /><input type="hidden" name="version" value={versionId} />
 				<input type="hidden" name="section" data-sd-f="section" /><input type="hidden" name="quote" data-sd-f="quote" /><input type="hidden" name="occurrence" data-sd-f="occurrence" />
 				<p class="sd-q" data-sd-f="preview"></p>
 				<textarea class="sd-input" name="body" rows="2" placeholder="Add a comment" aria-label="Comment" required data-sd-grow></textarea>
@@ -63,12 +63,12 @@ const full = (iso: string) => new Intl.DateTimeFormat('en-US', { dateStyle: 'med
 				))}
 				{!readOnly && <div class="sd-card-acts">
 					<form method="post" id={`sd-reply-${thread.id}`}>
-						<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="comment" /><input type="hidden" name="edition" value={editionId} /><input type="hidden" name="section" value={thread.sectionId} /><input type="hidden" name="parent" value={thread.id} />
+						<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="comment" /><input type="hidden" name="version" value={versionId} /><input type="hidden" name="section" value={thread.sectionId} /><input type="hidden" name="parent" value={thread.id} />
 						<textarea class="sd-input" name="body" rows="1" placeholder="Reply" aria-label={`Reply to ${who(thread)}`} required data-sd-grow></textarea>
 					</form>
 					<div class="sd-btns">
 						<form method="post">
-							<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="thread-status" /><input type="hidden" name="edition" value={editionId} /><input type="hidden" name="id" value={thread.id} /><input type="hidden" name="back" value={back} />
+							<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="thread-status" /><input type="hidden" name="version" value={versionId} /><input type="hidden" name="id" value={thread.id} /><input type="hidden" name="back" value={back} />
 							<button class="sd-btn" name="status" value={thread.status === 'open' ? 'resolved' : 'open'}>{thread.status === 'open' ? 'Resolve' : 'Reopen'}</button>
 						</form>
 						<button class="sd-btn sd-primary" form={`sd-reply-${thread.id}`} data-busy="Sending…">Reply</button>
@@ -76,7 +76,7 @@ const full = (iso: string) => new Intl.DateTimeFormat('en-US', { dateStyle: 'med
 				</div>}
 			</article>
 		))}
-		{threads.length === 0 && <p class="sd-none" data-sd-none>{filter === 'resolved' ? 'No resolved comments.' : readOnly ? 'No comments on this edition.' : 'Select text in the document to comment.'}</p>}
+		{threads.length === 0 && <p class="sd-none" data-sd-none>{filter === 'resolved' ? 'No resolved comments.' : readOnly ? 'No comments on this version.' : 'Select text in the document to comment.'}</p>}
 	</div>
 </aside>
 <button type="button" class="sd-btn sd-rail-open" data-sd-rail-open>Comments{counts.open > 0 && <span class="sd-count">{counts.open}</span>}</button>

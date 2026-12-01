@@ -5,7 +5,7 @@ import DataTable from '../../components/ui/DataTable.astro';
 import Row from '../../components/ui/Row.astro';
 import PortalLayout from '../../layouts/PortalLayout.astro';
 import { RouteTabs } from '../../components/RouteTabs.tsx';
-import { editionLabel, formatChicago, listPublishedDocs } from '@tca/school';
+import { versionName, formatChicago, listPublishedDocs } from '@tca/school';
 
 /**
  * Published school documents (handbook, policies) for families. Guardians also get
@@ -31,12 +31,12 @@ const guardian = roles.includes('guardian');
 	{docs.length === 0 ? (
 		<EmptyState><p class="h3">Nothing posted yet</p><p class="mute">The family handbook and school policies show here when they’re published.</p></EmptyState>
 	) : (
-		<DataTable class="sd-scope" columns={['Document', 'Edition', 'Updated']}>
+		<DataTable class="sd-scope" columns={['Document', 'Version', 'Updated']}>
 			{docs.map((doc) => (
 				<Row href={`/documents/${doc.slug}`}>
 					<td><strong>{doc.title}</strong></td>
-					<td>{editionLabel(doc.edition)}</td>
-					<td data-sort={doc.edition.publishedAt}>{formatChicago(doc.edition.publishedAt, false)}</td>
+					<td>{doc.version.label || versionName(doc.version)}</td>
+					<td data-sort={doc.version.publishedAt}>{formatChicago(doc.version.publishedAt, false)}</td>
 				</Row>
 			))}
 		</DataTable>

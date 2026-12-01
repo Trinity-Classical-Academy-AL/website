@@ -2900,4 +2900,11 @@ button.tb-d:focus-visible,.tb-step:focus-visible{outline:2px solid var(--forest)
 .root .sd-filter a{color:var(--sd-soft)}
 .root .sd-filter a.on,.root .sd-filter a:hover{color:var(--sd-ink)}
 .root .sd-toc a{color:var(--sd-text)}
+/* Version line: which version is open, when, the optional label */
+.sd-vline{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;min-height:30px;margin:0 0 20px!important;font-size:13px;color:var(--sd-mute)}
+.sd-vline>span:first-child{font-weight:600;color:var(--sd-ink)}
+.sd-vline>span+span::before{content:"·";margin-right:8px;color:var(--sd-mute);font-weight:400}
+.sd-vline>.sd-act{margin-left:4px}
+.root .sd-vline .sd-vlabel{color:var(--sd-ink)}
+.sd-vform .sd-input{width:260px;min-height:30px;padding:5px 10px}
 /* ---- end school documents ---- */

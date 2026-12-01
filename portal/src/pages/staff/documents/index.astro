@@ -13,10 +13,10 @@ import PortalLayout from '../../../layouts/PortalLayout.astro';
 import { RouteTabs } from '../../../components/RouteTabs.tsx';
 import { runActions, toastFrom } from '../../../lib/actions.ts';
 import { csrfToken } from '../../../lib/security.ts';
-import { createDoc, editionLabel, formatChicago, listDocs } from '@tca/school';
+import { createDoc, versionName, formatChicago, listDocs } from '@tca/school';
 
 /**
- * School documents that go through the yearly lifecycle (handbooks, policies,
+ * School documents that go through the draft → review → publish lifecycle (handbooks, policies,
  * procedures): draft, staff review in comments, publish. Admins start new ones here.
  * For admins, the Files and Forms tabs are the uploaded documents and forms.
  */
@@ -54,8 +54,8 @@ const toast = toastFrom(Astro.url, { discarded: 'Draft deleted.' });
 				<Row href={`/staff/documents/${doc.slug}`}>
 					<td><strong>{doc.title}</strong></td>
 					<td>{doc.audience === 'staff' ? 'Staff' : 'Families'}</td>
-					<td>{doc.published ? editionLabel(doc.published) : <span class="mute">—</span>}</td>
-					<td>{doc.draft ? <span class="sd-tag">{editionLabel(doc.draft)} in review</span> : <span class="mute">—</span>}</td>
+					<td>{doc.published ? `${versionName(doc.published)} · ${formatChicago(doc.published.publishedAt, false)}` : <span class="mute">—</span>}</td>
+					<td>{doc.draft ? <span class="sd-tag">{versionName(doc.draft)} in review</span> : <span class="mute">—</span>}</td>
 					<td data-sort={doc.openComments}>{doc.openComments > 0 ? doc.openComments : <span class="mute">—</span>}</td>
 					<td data-sort={doc.updatedAt}>{formatChicago(doc.updatedAt, false)}</td>
 				</Row>

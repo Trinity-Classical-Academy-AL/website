@@ -6,10 +6,11 @@ import { assertLocalDev, isLocalDev } from '../../packages/school/src/dev/local-
 import { fixtureId } from './seed-rich.mjs';
 
 /**
- * Local school-document fixtures (documents with the yearly lifecycle):
- * - Family Handbook: 2026–27 published, 2027–28 draft with edits and anchored comment threads
- * - Field Trip Policy & Guidelines: 2026–27 published, a small 2027–28 draft
- * - Staff Procedures: staff-only, 2026–27 published
+ * Local school-document fixtures (numbered versions, no school-year coupling):
+ * - Family Handbook: v1 archived, v2 published with the optional label "2026–27 School Year",
+ *   v3 draft (no label) with edits and anchored comment threads
+ * - Field Trip Policy & Guidelines: v1 published, a small v2 draft
+ * - Staff Procedures: staff-only, v1 published
  * Replaces only document rows. Runs inside seedRich, or alone: node scripts/dev/seed-docs.mjs
  */
 const HANDBOOK = [
@@ -109,17 +110,18 @@ export async function seedSchoolDocs(sql) {
     await sql`insert into documents (id, slug, title, description, audience, created_at, updated_at) values (${id}, ${slug}, ${title}, ${description}, ${audience}, ${at(150)}, ${at(3)})`;
     return id;
   };
-  const edition = async (docId, key, year, status, from) => {
-    const id = fixtureId(`edition-${key}`);
-    await sql`insert into document_editions (id, document_id, title, school_year, status, created_from_edition_id, published_at, published_by, created_at)
-      values (${id}, ${docId}, ${year}, ${year}, ${status}, ${from ?? null}, ${status === 'published' ? at(120) : null}, ${status === 'published' ? 'admin@example.com' : ''}, ${at(status === 'draft' ? 12 : 140)})`;
+  const version = async (docId, key, number, status, from, label = '') => {
+    const id = fixtureId(`version-${key}`);
+    const published = { published: at(120), archived: at(300) }[status] ?? null;
+    await sql`insert into document_versions (id, document_id, version_number, label, status, created_from_version_id, published_at, published_by, created_at)
+      values (${id}, ${docId}, ${number}, ${label}, ${status}, ${from ?? null}, ${published}, ${published ? 'admin@example.com' : ''}, ${at(status === 'draft' ? 12 : status === 'archived' ? 320 : 140)})`;
     return id;
   };
-  const sections = async (editionId, key, list, edits = {}, extra = []) => {
+  const sections = async (versionId, key, list, edits = {}, extra = []) => {
     const all = [...list, ...extra];
     for (const [index, [slug, title, body]] of all.entries()) {
-      await sql`insert into document_sections (id, edition_id, slug, title, sort_order, body_markdown, updated_by, updated_at)
-        values (${fixtureId(`section-${key}-${slug}`)}, ${editionId}, ${slug}, ${title}, ${index + 1}, ${(edits[slug] ?? ((value) => value))(body)}, 'admin@example.com', ${at(edits[slug] ? 3 : 12)})`;
+      await sql`insert into document_sections (id, version_id, slug, title, sort_order, body_markdown, updated_by, updated_at)
+        values (${fixtureId(`section-${key}-${slug}`)}, ${versionId}, ${slug}, ${title}, ${index + 1}, ${(edits[slug] ?? ((value) => value))(body)}, 'admin@example.com', ${at(edits[slug] ? 3 : 12)})`;
     }
     return Object.fromEntries(all.map(([slug, , body]) => [slug, (edits[slug] ?? ((value) => value))(body)]));
   };
@@ -136,11 +138,13 @@ export async function seedSchoolDocs(sql) {
 
   // 1. Family Handbook
   const handbook = await make('family-handbook', 'Family Handbook', 'Policies and expectations for Trinity families.', 'families');
-  const hb26 = await edition(handbook, 'handbook-2026', '2026–27', 'published');
-  const hb27 = await edition(handbook, 'handbook-2027', '2027–28', 'draft', hb26);
-  await sections(hb26, 'handbook-2026', HANDBOOK);
-  const hb = await sections(hb27, 'handbook-2027', HANDBOOK, HANDBOOK_DRAFT, [HANDBOOK_NEW]);
-  const c = (key, slug, who, body, options) => comment(key, 'handbook-2027', hb, slug, who, body, options);
+  const hb1 = await version(handbook, 'handbook-v1', 1, 'archived');
+  const hb2 = await version(handbook, 'handbook-v2', 2, 'published', hb1, '2026–27 School Year');
+  const hb3 = await version(handbook, 'handbook-v3', 3, 'draft', hb2);
+  await sections(hb1, 'handbook-v1', HANDBOOK.slice(0, 5));
+  await sections(hb2, 'handbook-v2', HANDBOOK);
+  const hb = await sections(hb3, 'handbook-v3', HANDBOOK, HANDBOOK_DRAFT, [HANDBOOK_NEW]);
+  const c = (key, slug, who, body, options) => comment(key, 'handbook-v3', hb, slug, who, body, options);
   await c('arrival', 'attendance-and-schedule', staff, 'If doors open at 7:30, who covers 7:30–7:45? We should name the teacher on duty or keep 7:45.', { quote: 'Doors open at 7:30 am', daysAgo: 4 });
   await c('arrival-reply', 'attendance-and-schedule', admin, 'Good catch. I’ll ask the board about a morning duty rotation before we publish.', { parent: 'arrival', daysAgo: 3 });
   await c('office-call', 'attendance-and-schedule', staff, 'Families also text the front desk. Should we say “call or text the office”?', { quote: 'the office', occurrence: 1, daysAgo: 3 });
@@ -151,16 +155,16 @@ export async function seedSchoolDocs(sql) {
 
   // 2. Field Trip Policy & Guidelines
   const trips = await make('field-trip-policy', 'Field Trip Policy & Guidelines', 'Permission, chaperones and transportation for school trips.', 'families');
-  const ft26 = await edition(trips, 'trips-2026', '2026–27', 'published');
-  const ft27 = await edition(trips, 'trips-2027', '2027–28', 'draft', ft26);
-  await sections(ft26, 'trips-2026', FIELD_TRIPS);
-  const ft = await sections(ft27, 'trips-2027', FIELD_TRIPS, FIELD_TRIPS_DRAFT);
-  await comment('ratio', 'trips-2027', ft, 'chaperones', staff, 'Is 1:3 workable for the zoo trip? We have 14 kindergartners.', { quote: 'one adult for every 3 students', daysAgo: 2 });
+  const ft1 = await version(trips, 'trips-v1', 1, 'published');
+  const ft2 = await version(trips, 'trips-v2', 2, 'draft', ft1);
+  await sections(ft1, 'trips-v1', FIELD_TRIPS);
+  const ft = await sections(ft2, 'trips-v2', FIELD_TRIPS, FIELD_TRIPS_DRAFT);
+  await comment('ratio', 'trips-v2', ft, 'chaperones', staff, 'Is 1:3 workable for the zoo trip? We have 14 kindergartners.', { quote: 'one adult for every 3 students', daysAgo: 2 });
 
   // 3. Staff Procedures (staff only)
   const procedures = await make('staff-procedures', 'Staff Procedures', 'Daily procedures for teachers and staff.', 'staff');
-  const sp26 = await edition(procedures, 'staff-2026', '2026–27', 'published');
-  await sections(sp26, 'staff-2026', STAFF);
+  const sp1 = await version(procedures, 'staff-v1', 1, 'published');
+  await sections(sp1, 'staff-v1', STAFF);
   return { handbook, trips, procedures };
 }
 

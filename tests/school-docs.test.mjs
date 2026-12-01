@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 
-// School documents (handbook, policies, procedures): safe Markdown, one yearly lifecycle
+// School documents (handbook, policies, procedures): safe Markdown, one version lifecycle (any cadence)
 // per document, comments anchored to passages, idempotent imports, and who can do what.
 const dbtest = (name, fn) => test(name, { skip: !process.env.DATABASE_URL }, fn);
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
@@ -41,28 +41,28 @@ async function fresh(t) {
 	return db();
 }
 
-dbtest('every document has the same lifecycle: draft, publish, next year’s draft cloned, previous archived', async (t) => {
+dbtest('every document has the same lifecycle: draft, publish, new draft cloned as the next version, previous archived', async (t) => {
 	const sql = await fresh(t);
-	const { createDoc, startDocDraft, publishDocEdition, saveDocSection, docSections, docChanges, publishedDoc, docEditions, deleteDocDraft, moveDocSection, deleteDocSection, listDocs, listPublishedDocs } = await school();
-	const handbook = await createDoc({ title: 'Family Handbook', audience: 'families', by: 'a' }, '2026-09-01');
-	const trips = await createDoc({ title: 'Field Trip Policy', audience: 'families', by: 'a' }, '2026-09-01');
-	const staff = await createDoc({ title: 'Staff Procedures', audience: 'staff', by: 'a' }, '2026-09-01');
+	const { createDoc, startDocDraft, publishDocVersion, saveDocSection, docSections, docChanges, publishedDoc, docVersions, deleteDocDraft, moveDocSection, deleteDocSection, listDocs, listPublishedDocs } = await school();
+	const handbook = await createDoc({ title: 'Family Handbook', audience: 'families', by: 'a' });
+	const trips = await createDoc({ title: 'Field Trip Policy', audience: 'families', by: 'a' });
+	const staff = await createDoc({ title: 'Staff Procedures', audience: 'staff', by: 'a' });
 	assert.ok(handbook.ok && trips.ok && staff.ok);
 	assert.equal(handbook.slug, 'family-handbook');
 	assert.equal((await createDoc({ title: 'Family Handbook', audience: 'families', by: 'a' })).slug, 'family-handbook-2', 'slugs stay unique');
 	assert.equal((await startDocDraft(handbook.id, 'a')).ok, false, 'a new document starts with its draft; only one draft at a time');
-	assert.equal((await publishDocEdition(handbook.editionId, 'a')).ok, false, 'an empty draft can’t be published');
+	assert.equal((await publishDocVersion(handbook.versionId, 'a')).ok, false, 'an empty draft can’t be published');
 
 	for (const doc of [handbook, trips, staff]) {
-		const a = await saveDocSection({ editionId: doc.editionId, title: 'Attendance & Schedule', body: 'Doors open at 7:45 am.', by: 'a' });
-		const b = await saveDocSection({ editionId: doc.editionId, title: 'Uniform', body: 'Navy pants.', by: 'a' });
+		const a = await saveDocSection({ versionId: doc.versionId, title: 'Attendance & Schedule', body: 'Doors open at 7:45 am.', by: 'a' });
+		const b = await saveDocSection({ versionId: doc.versionId, title: 'Uniform', body: 'Navy pants.', by: 'a' });
 		assert.ok(a.ok && b.ok); assert.equal(a.slug, 'attendance-and-schedule');
-		assert.ok((await publishDocEdition(doc.editionId, 'admin@example.com')).ok, 'each document publishes on its own');
+		assert.ok((await publishDocVersion(doc.versionId, 'admin@example.com')).ok, 'each document publishes on its own');
 	}
-	const [row] = await sql`select title, school_year, status from document_editions where id = ${handbook.editionId}`;
-	assert.deepEqual([row.title, row.school_year, row.status], ['2026–27', '2026–27', 'published']);
-	const [first] = await docSections(handbook.editionId);
-	assert.equal((await saveDocSection({ editionId: handbook.editionId, id: first.id, title: 'X', body: 'Y', by: 'x' })).ok, false, 'published text is frozen');
+	const [row] = await sql`select version_number, label, status from document_versions where id = ${handbook.versionId}`;
+	assert.deepEqual([row.version_number, row.label, row.status], [1, '', 'published'], 'v1, no label required');
+	const [first] = await docSections(handbook.versionId);
+	assert.equal((await saveDocSection({ versionId: handbook.versionId, id: first.id, title: 'X', body: 'Y', by: 'x' })).ok, false, 'published text is frozen');
 	assert.equal((await moveDocSection(first.id, 'down')).ok, false);
 	assert.equal((await deleteDocSection(first.id)).ok, false);
 
@@ -70,43 +70,69 @@ dbtest('every document has the same lifecycle: draft, publish, next year’s dra
 	assert.ok(next.ok);
 	const draft = await docSections(next.id);
 	assert.deepEqual(draft.map((item) => [item.slug, item.body]), [['attendance-and-schedule', 'Doors open at 7:45 am.'], ['uniform', 'Navy pants.']], 'the draft copies every section');
-	const [draftRow] = await sql`select school_year, created_from_edition_id from document_editions where id = ${next.id}`;
-	assert.deepEqual([draftRow.school_year, String(draftRow.created_from_edition_id)], ['2027–28', handbook.editionId]);
-	assert.ok((await saveDocSection({ editionId: next.id, id: draft[0].id, title: draft[0].title, body: 'Doors open at 7:30 am.', by: 'a' })).ok);
+	const [draftRow] = await sql`select version_number, created_from_version_id from document_versions where id = ${next.id}`;
+	assert.deepEqual([draftRow.version_number, String(draftRow.created_from_version_id)], [2, handbook.versionId], 'the next number, copied from the published version');
+	assert.ok((await saveDocSection({ versionId: next.id, id: draft[0].id, title: draft[0].title, body: 'Doors open at 7:30 am.', by: 'a' })).ok);
 	assert.ok((await moveDocSection(draft[0].id, 'down')).ok);
-	assert.ok((await saveDocSection({ editionId: next.id, title: 'Technology', body: 'Phones off.', by: 'a' })).ok);
+	assert.ok((await saveDocSection({ versionId: next.id, title: 'Technology', body: 'Phones off.', by: 'a' })).ok);
 	assert.deepEqual((await docChanges(next.id)).map((item) => `${item.slug}:${item.kind}`).sort(), ['attendance-and-schedule:changed', 'technology:added']);
 	assert.equal((await publishedDoc('family-handbook')).sections[0].body, 'Doors open at 7:45 am.', 'readers never see the draft');
 	const summary = (await listDocs()).find((doc) => doc.id === handbook.id);
-	assert.equal(summary.published.id, handbook.editionId); assert.equal(summary.draft.id, next.id);
+	assert.equal(summary.published.id, handbook.versionId); assert.equal(summary.draft.id, next.id);
 	// Drafting the handbook leaves the field trip policy alone.
 	assert.equal((await startDocDraft(handbook.id, 'a')).ok, false);
 	const tripsDraft = await startDocDraft(trips.id, 'a');
 	assert.ok(tripsDraft.ok, 'another document can have its own draft at the same time');
 	assert.ok((await deleteDocDraft(tripsDraft.id)).ok);
 
-	const live = await publishDocEdition(next.id, 'admin@example.com');
-	assert.ok(live.ok); assert.equal(live.archivedId, handbook.editionId);
-	assert.deepEqual((await docEditions(handbook.id)).map((item) => item.status), ['published', 'archived']);
-	assert.equal((await publishedDoc('field-trip-policy')).edition.id, trips.editionId, 'publishing one document doesn’t touch another');
-	assert.equal((await publishDocEdition(handbook.editionId, 'a')).ok, false, 'an archived edition can’t be republished');
+	const live = await publishDocVersion(next.id, 'admin@example.com');
+	assert.ok(live.ok); assert.equal(live.archivedId, handbook.versionId);
+	assert.deepEqual((await docVersions(handbook.id)).map((item) => item.status), ['published', 'archived']);
+	assert.equal((await publishedDoc('field-trip-policy')).version.id, trips.versionId, 'publishing one document doesn’t touch another');
+	assert.equal((await publishDocVersion(handbook.versionId, 'a')).ok, false, 'an archived version can’t be republished');
 	assert.equal((await deleteDocDraft(next.id)).ok, false, 'only drafts can be deleted');
-	await assert.rejects(sql`insert into document_editions (id, document_id, status) values (gen_random_uuid(), ${handbook.id}, 'published')`, 'one published edition per document');
+	await assert.rejects(sql`insert into document_versions (id, document_id, status) values (gen_random_uuid(), ${handbook.id}, 'published')`, 'one published version per document');
 	assert.deepEqual((await listPublishedDocs(['families'])).map((doc) => doc.slug), ['family-handbook', 'field-trip-policy'], 'families never list staff documents');
 	assert.deepEqual((await listPublishedDocs(['families', 'staff'])).map((doc) => doc.slug).sort(), ['family-handbook', 'field-trip-policy', 'staff-procedures']);
 	const [mail] = await sql`select count(*)::int as n from email_log where at > now() - interval '5 minutes' and template ilike '%document%'`;
 	assert.equal(mail.n, 0, 'publishing emails no one');
 });
 
+dbtest('versions follow any cadence: many drafts and publishes in a row, labels optional', async (t) => {
+	await fresh(t);
+	const { createDoc, saveDocSection, publishDocVersion, startDocDraft, docVersions, setDocVersionLabel, publishedDoc, versionName, listPublishedDocs } = await school();
+	const doc = await createDoc({ title: 'Lunch Menu', audience: 'families', by: 'a' });
+	await saveDocSection({ versionId: doc.versionId, title: 'Monday', body: 'Soup.', by: 'a' });
+	assert.ok((await publishDocVersion(doc.versionId, 'a')).ok);
+	// Five more versions the same day: no school year, no date in the way.
+	for (let i = 2; i <= 6; i += 1) {
+		const draft = await startDocDraft(doc.id, 'a');
+		assert.ok(draft.ok, `draft ${i}`);
+		const [section] = await (await school()).docSections(draft.id);
+		assert.ok((await saveDocSection({ versionId: draft.id, id: section.id, title: 'Monday', body: `Soup ${i}.`, by: 'a' })).ok);
+		assert.ok((await publishDocVersion(draft.id, 'a')).ok, `publish ${i}`);
+	}
+	const versions = await docVersions(doc.id);
+	assert.deepEqual(versions.map((item) => `${versionName(item)}:${item.status}`), ['v6:published', 'v5:archived', 'v4:archived', 'v3:archived', 'v2:archived', 'v1:archived']);
+	assert.equal((await publishedDoc('lunch-menu')).sections[0].body, 'Soup 6.');
+	assert.equal(versions[0].label, '', 'labels are blank unless set');
+	assert.ok((await setDocVersionLabel(versions[0].id, '  Spring 2027  ')).ok);
+	assert.ok((await setDocVersionLabel(versions[3].id, '2026–27 School Year')).ok, 'any version can carry a label, archived too');
+	assert.equal((await listPublishedDocs()).find((item) => item.slug === 'lunch-menu').version.label, 'Spring 2027');
+	assert.ok((await setDocVersionLabel(versions[0].id, '')).ok, 'and it can be cleared');
+	assert.equal((await docVersions(doc.id))[0].label, '');
+	assert.equal((await setDocVersionLabel('not-a-uuid', 'x')).ok, false);
+});
+
 dbtest('comments anchor to a passage, follow the text, and import idempotently', async (t) => {
 	await fresh(t);
-	const { createDoc, saveDocSection, publishDocEdition, startDocDraft, docSections, addDocComment, setDocThreadStatus, docThreads, importDocComment } = await school();
-	const doc = await createDoc({ title: 'Family Handbook', audience: 'families', by: 'a' }, '2026-09-01');
-	await saveDocSection({ editionId: doc.editionId, title: 'Attendance', body: 'Call **the office** by 8:30.\n\n- Sign in at the office\n- Bring a note', by: 'a' });
-	await publishDocEdition(doc.editionId, 'a');
+	const { createDoc, saveDocSection, publishDocVersion, startDocDraft, docSections, addDocComment, setDocThreadStatus, docThreads, importDocComment } = await school();
+	const doc = await createDoc({ title: 'Family Handbook', audience: 'families', by: 'a' });
+	await saveDocSection({ versionId: doc.versionId, title: 'Attendance', body: 'Call **the office** by 8:30.\n\n- Sign in at the office\n- Bring a note', by: 'a' });
+	await publishDocVersion(doc.versionId, 'a');
 	const draft = await startDocDraft(doc.id, 'a');
 	const [section] = await docSections(draft.id);
-	const [oldSection] = await docSections(doc.editionId);
+	const [oldSection] = await docSections(doc.versionId);
 	const author = { name: 'Claire Bennett', email: 'Staff@Example.com' };
 
 	assert.equal((await addDocComment({ sectionId: section.id, body: '  ', author })).ok, false);
@@ -129,12 +155,12 @@ dbtest('comments anchor to a passage, follow the text, and import idempotently',
 	assert.equal((await docThreads(draft.id, 'open')).length, 2, 'replying reopens a resolved thread');
 
 	// Editing the passage away leaves the thread unanchored (shown at the section heading).
-	await saveDocSection({ editionId: draft.id, id: section.id, title: 'Attendance', body: 'Email the front desk by 8:30.', by: 'a' });
+	await saveDocSection({ versionId: draft.id, id: section.id, title: 'Attendance', body: 'Email the front desk by 8:30.', by: 'a' });
 	threads = await docThreads(draft.id);
 	assert.deepEqual(threads.map((item) => [item.quote, item.anchored]), [['the office', false], ['by 8:30', true]], 'an unanchored thread sits at the top of its section');
 
-	await publishDocEdition(draft.id, 'a');
-	assert.equal((await addDocComment({ sectionId: oldSection.id, body: 'Late note', author })).ok, false, 'archived editions take no comments');
+	await publishDocVersion(draft.id, 'a');
+	assert.equal((await addDocComment({ sectionId: oldSection.id, body: 'Late note', author })).ok, false, 'archived versions take no comments');
 
 	const item = { documentSlug: 'family-handbook', sectionSlug: 'attendance', externalId: 'gdoc-1', source: 'gdoc', authorName: 'Reviewer', body: 'Imported', quote: 'front desk', createdAt: '2026-11-01T15:00:00Z', resolved: true, resolvedBy: 'Reviewer' };
 	const first = await importDocComment(item);
@@ -150,12 +176,12 @@ dbtest('comments anchor to a passage, follow the text, and import idempotently',
 
 test('only admins change documents; staff comment; families read published family documents', () => {
 	const loader = read('portal/src/lib/pages/doc-review.ts');
-	for (const action of ['start-draft', 'publish', 'delete-draft', 'save-section', 'move-section', 'delete-section']) {
+	for (const action of ['start-draft', 'label', 'publish', 'delete-draft', 'save-section', 'move-section', 'delete-section']) {
 		assert.match(loader, new RegExp(`'?${action}'?: async \\([^)]*\\) => \\{\\n\\t\\t\\tif \\(!admin\\) return needAdmin\\(\\);`), `${action} checks admin first`);
 	}
 	assert.match(loader, /status: 403/);
-	assert.match(loader, /const editable = admin && edition\?\.status === 'draft'/, 'the editor opens only for admins on the draft');
-	assert.match(loader, /editions0\.some\(\(item\) => item\.id === id\)/, 'actions only touch this document’s editions');
+	assert.match(loader, /const editable = admin && version\?\.status === 'draft'/, 'the editor opens only for admins on the draft');
+	assert.match(loader, /versions0\.some\(\(item\) => item\.id === id\)/, 'actions only touch this document’s versions');
 	const list = read('portal/src/pages/staff/documents/index.astro');
 	assert.match(list, /'new-document': async \(form\) => \{\n\t\tif \(!admin\) return \{ error: 'Only admins can add documents\.', status: 403 \};/);
 	const middleware = read('portal/src/middleware.ts');
@@ -163,7 +189,7 @@ test('only admins change documents; staff comment; families read published famil
 	const reader = read('portal/src/pages/documents/[slug].astro');
 	assert.match(reader, /publishedDoc\(/);
 	assert.match(reader, /found\.doc\.audience === 'staff' && !staff\)\) return new Response\(null, \{ status: 404 \}\)/, 'staff documents are hidden from families');
-	assert.doesNotMatch(reader, /docThreads|docEditions|CommentRail/, 'readers never load drafts or comments');
+	assert.doesNotMatch(reader, /docThreads|docVersions|CommentRail/, 'readers never load drafts or comments');
 	assert.match(read('portal/src/pages/documents/index.astro'), /listPublishedDocs\(\['families'\]\)/);
 	assert.doesNotMatch(read('packages/school/src/school-docs.ts'), /sendEmail|sendTemplate|notifyStaff/, 'nothing in documents sends email');
 });

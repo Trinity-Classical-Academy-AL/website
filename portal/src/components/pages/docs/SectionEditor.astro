@@ -7,7 +7,7 @@ import { diffHtml, renderMarkdown, type DocSection } from '@tca/school';
  */
 interface Props {
 	section: DocSection | null;
-	editionId: string;
+	versionId: string;
 	csrf: string;
 	before: string | null;
 	compareLabel: string;
@@ -16,12 +16,12 @@ interface Props {
 	cancelHref: string;
 	deleteHref: string;
 }
-const { section, editionId, csrf, before, compareLabel, error, fieldError, cancelHref, deleteHref } = Astro.props;
+const { section, versionId, csrf, before, compareLabel, error, fieldError, cancelHref, deleteHref } = Astro.props;
 const body = section?.body ?? '';
 ---
 <form method="post" class="sd-edit" data-sd-editor>
 	{error && <p class="alert alert-err" role="alert">{error}</p>}
-	<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="save-section" /><input type="hidden" name="edition" value={editionId} />
+	<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="save-section" /><input type="hidden" name="version" value={versionId} />
 	{section && <input type="hidden" name="id" value={section.id} />}
 	<label class="sd-field"><span class="sd-lbl">Title</span><input class="sd-input" name="title" value={section?.title ?? ''} required maxlength="160" autofocus={!section} />{fieldError && <span class="sd-err">{fieldError}</span>}</label>
 	<label class="sd-field"><span class="sd-lbl">Text <span class="sd-lbl-note">Markdown</span></span><textarea name="body" class="sd-input sd-src" rows="14" data-sd-src autofocus={Boolean(section)}>{body}</textarea></label>
@@ -32,7 +32,7 @@ const body = section?.body ?? '';
 		</nav>
 		<div class="sd-pane sd-body" data-sd-pane="preview" set:html={renderMarkdown(body) || '<p class="sd-empty">Nothing written yet.</p>'} />
 		<div class="sd-pane sd-diff" data-sd-pane="changes" hidden>
-			{before !== null ? <div data-sd-diff set:html={diffHtml(before, body)} /> : <p class="sd-empty">New this edition.</p>}
+			{before !== null ? <div data-sd-diff set:html={diffHtml(before, body)} /> : <p class="sd-empty">New this version.</p>}
 		</div>
 		<textarea hidden data-sd-before aria-hidden="true">{before ?? ''}</textarea>
 	</div>

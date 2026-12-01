@@ -1,8 +1,9 @@
-// School documents with a yearly lifecycle (handbooks, policies, procedures). See school-docs.ts.
+// School documents (handbooks, policies, procedures). See school-docs.ts.
 // No imports: schema.ts reads this at load.
-// A document has editions (one per school year); an edition has Markdown sections; staff
-// comment on sections in threads (a reply has parent_id). Per document: at most one
-// published and one draft edition.
+// A document has numbered versions (v1, v2, ...), made as often as needed; a version has
+// Markdown sections; staff comment on sections in threads (a reply has parent_id). Per
+// document: at most one published and one draft version. `label` is optional free text
+// (e.g. "2026–27 School Year"); nothing depends on it.
 export const SCHOOL_DOCS_SCHEMA_SQL = `
 create table if not exists documents (
   id uuid primary key,
@@ -13,33 +14,34 @@ create table if not exists documents (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
-create table if not exists document_editions (
+create table if not exists document_versions (
   id uuid primary key,
   document_id uuid not null references documents(id) on delete cascade,
-  title text not null default '',
-  school_year text not null default '',
+  version_number integer not null,
+  label text not null default '',
   status text not null default 'draft' check (status in ('draft', 'published', 'archived')),
-  created_from_edition_id uuid references document_editions(id) on delete set null,
+  created_from_version_id uuid references document_versions(id) on delete set null,
   published_at timestamptz,
   published_by text not null default '',
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  unique (document_id, version_number)
 );
-create unique index if not exists document_editions_one_published on document_editions (document_id) where status = 'published';
-create unique index if not exists document_editions_one_draft on document_editions (document_id) where status = 'draft';
-create index if not exists document_editions_document on document_editions (document_id, created_at desc);
+create unique index if not exists document_versions_one_published on document_versions (document_id) where status = 'published';
+create unique index if not exists document_versions_one_draft on document_versions (document_id) where status = 'draft';
+create index if not exists document_versions_document on document_versions (document_id, created_at desc);
 create table if not exists document_sections (
   id uuid primary key,
-  edition_id uuid not null references document_editions(id) on delete cascade,
+  version_id uuid not null references document_versions(id) on delete cascade,
   slug text not null,
   title text not null,
   sort_order integer not null default 0,
   body_markdown text not null default '',
   updated_at timestamptz not null default now(),
   updated_by text not null default '',
-  unique (edition_id, slug)
+  unique (version_id, slug)
 );
-create index if not exists document_sections_edition on document_sections (edition_id, sort_order);
+create index if not exists document_sections_version on document_sections (version_id, sort_order);
 -- A thread is a comment with no parent; replies point at it. Status lives on the thread.
 -- quote + quote_occurrence anchor a thread to a passage (the nth match of the quote in the
 -- section's rendered text; null = the only match). source/external_id keep imports idempotent.

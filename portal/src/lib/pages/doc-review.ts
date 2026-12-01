@@ -1,0 +1,131 @@
+import type { AstroGlobal } from 'astro';
+import { runActions, toastFrom } from '../actions.ts';
+import { csrfToken } from '../security.ts';
+import {
+	addDocComment, currentGuardian, deleteDocDraft, deleteDocSection, docBySlug, docChanges, docEditions, docSections, docThreads, editionLabel,
+	moveDocSection, publishDocEdition, publishedDocSection, saveDocSection, setDocThreadStatus, startDocDraft, type DocChange,
+} from '@tca/school';
+
+/**
+ * The review workspace for one document (/staff/documents/<slug>): staff and admins
+ * read any edition and comment on passages; admins also edit the draft in place,
+ * start next year's draft and publish. State lives in the query string:
+ *   ?edition=<id>              which edition (default: the draft, else the published one)
+ *   &filter=open|resolved|all  which threads the rail shows (and highlights)
+ *   &edit=<sectionId>|new      the section being edited (admins, drafts only)
+ *   &confirm=publish|delete-draft|delete-section
+ * Every change below is checked on the server; staff get 403 for admin actions.
+ */
+export async function loadDocReview(Astro: AstroGlobal, family: NonNullable<AstroGlobal['locals']['family']>) {
+	const secure = Astro.url.protocol === 'https:';
+	const csrf = csrfToken(Astro.cookies, secure);
+	const roles = (Astro.locals.roles ?? family.roles) as string[];
+	const admin = roles.includes('admin');
+	const email = Astro.locals.sessionEmail || family.email;
+	const params = Astro.url.searchParams;
+	const doc = await docBySlug(String(Astro.params.slug ?? ''));
+	if (!doc) return new Response(null, { status: 404 });
+	const root = `/staff/documents/${doc.slug}`;
+	const at = (editionId: string) => `${root}?edition=${editionId}`;
+	const needAdmin = () => ({ error: 'Only admins can change documents.', status: 403 });
+	const author = async () => ({ name: (await currentGuardian(family.id, email))?.name || family.name || email, email });
+	// Actions name an edition; it must belong to this document.
+	const editions0 = await docEditions(doc.id);
+	const own = (form: FormData) => { const id = String(form.get('edition') ?? ''); return editions0.some((item) => item.id === id) ? id : ''; };
+
+	const result = await runActions(Astro, {
+		'start-draft': async () => {
+			if (!admin) return needAdmin();
+			const outcome = await startDocDraft(doc.id, email);
+			return outcome.ok ? { redirect: `${at(outcome.id)}&started=1` } : { error: outcome.error };
+		},
+		publish: async (form) => {
+			if (!admin) return needAdmin();
+			const id = own(form);
+			const outcome = await publishDocEdition(id, email);
+			return outcome.ok ? { redirect: `${at(id)}&published=1` } : { error: outcome.error };
+		},
+		'delete-draft': async (form) => {
+			if (!admin) return needAdmin();
+			const outcome = await deleteDocDraft(own(form));
+			return outcome.ok ? { redirect: `${root}?discarded=1` } : { error: outcome.error };
+		},
+		'save-section': async (form) => {
+			if (!admin) return needAdmin();
+			const editionId = own(form);
+			const outcome = await saveDocSection({ editionId, id: String(form.get('id') ?? '') || undefined, title: String(form.get('title') ?? ''), body: String(form.get('body') ?? ''), by: email });
+			return outcome.ok ? { redirect: `${at(editionId)}&saved=1&at=${outcome.slug}` } : { error: outcome.error, fields: outcome.fields };
+		},
+		'move-section': async (form) => {
+			if (!admin) return needAdmin();
+			const outcome = await moveDocSection(String(form.get('id') ?? ''), form.get('direction') === 'up' ? 'up' : 'down');
+			return outcome.ok ? { redirect: `${at(own(form))}&moved=1` } : { error: outcome.error };
+		},
+		'delete-section': async (form) => {
+			if (!admin) return needAdmin();
+			const outcome = await deleteDocSection(String(form.get('id') ?? ''));
+			return outcome.ok ? { redirect: `${at(own(form))}&removed=1` } : { error: outcome.error };
+		},
+		comment: async (form) => {
+			const occurrence = String(form.get('occurrence') ?? '');
+			const outcome = await addDocComment({
+				sectionId: String(form.get('section') ?? ''), parentId: String(form.get('parent') ?? '') || undefined, body: String(form.get('body') ?? ''),
+				quote: String(form.get('quote') ?? ''), occurrence: occurrence === '' ? null : Number(occurrence), author: await author(),
+			});
+			return outcome.ok ? { redirect: `${at(own(form))}&commented=1&thread=${outcome.threadId}` } : { error: outcome.error, fields: outcome.fields };
+		},
+		'thread-status': async (form) => {
+			const status = form.get('status') === 'resolved' ? 'resolved' : 'open';
+			const outcome = await setDocThreadStatus(String(form.get('id') ?? ''), status, email);
+			const back = String(form.get('back') ?? '');
+			const target = back.startsWith(`${root}?`) ? back : at(own(form));
+			return outcome.ok ? { redirect: `${target}&${status === 'resolved' ? 'resolved' : 'reopened'}=1` } : { error: outcome.error };
+		},
+	});
+	if ('redirect' in result) return Astro.redirect(result.redirect, 303);
+	if (result.status) Astro.response.status = result.status;
+
+	const editions = Astro.request.method === 'POST' ? await docEditions(doc.id) : editions0;
+	const edition = editions.find((item) => item.id === params.get('edition'))
+		?? editions.find((item) => item.status === 'draft') ?? editions.find((item) => item.status === 'published') ?? editions[0] ?? null;
+	const draft = editions.find((item) => item.status === 'draft') ?? null;
+	const published = editions.find((item) => item.status === 'published') ?? null;
+	const sections = edition ? await docSections(edition.id) : [];
+	const filter = (['open', 'resolved', 'all'] as const).find((value) => value === params.get('filter')) ?? 'open';
+	const allThreads = edition ? await docThreads(edition.id) : [];
+	const threads = allThreads.filter((thread) => filter === 'all' || thread.status === filter);
+	const counts = { open: allThreads.filter((thread) => thread.status === 'open').length, resolved: allThreads.filter((thread) => thread.status === 'resolved').length };
+	const editable = admin && edition?.status === 'draft';
+	const changes = new Map<string, DocChange['kind']>();
+	let removed: DocChange[] = [];
+	if (edition?.status === 'draft' && published) {
+		const list = await docChanges(edition.id);
+		for (const change of list) changes.set(change.slug, change.kind);
+		removed = list.filter((change) => change.kind === 'removed');
+	}
+	const href = (extra: Record<string, string> = {}) => {
+		const query = new URLSearchParams({ ...(edition ? { edition: edition.id } : {}), ...extra });
+		return `${root}${query.size ? `?${query}` : ''}`;
+	};
+	// The section being edited, in place (admins, drafts only).
+	const editParam = params.get('edit') ?? '';
+	const editingSection = editable && editParam && editParam !== 'new' ? sections.find((item) => item.id === editParam) ?? null : null;
+	const editingNew = editable && editParam === 'new';
+	const before = editingSection ? (await publishedDocSection(doc.id, editingSection.slug))?.body ?? null : null;
+	const edit = editingSection || editingNew ? {
+		sectionId: editingSection ? editingSection.id : 'new', before, compareLabel: published ? editionLabel(published) : 'published',
+		error: result.error, fieldError: result.fields?.title ?? '',
+		cancelHref: `${href()}${editingSection ? `#s-${editingSection.slug}` : ''}`,
+		deleteHref: editingSection ? href({ edit: editingSection.id, confirm: 'delete-section' }) : '',
+	} : null;
+	const toast = toastFrom(Astro.url, {
+		started: 'Draft started from the published edition.', published: 'Published. Readers now see this edition.', discarded: 'Draft deleted.',
+		saved: 'Section saved.', moved: 'Order saved.', removed: 'Section deleted.', commented: 'Comment added.', resolved: 'Comment resolved.', reopened: 'Comment reopened.',
+	});
+	return {
+		family, csrf, admin, editable, doc, editions, edition, draft, published, sections, threads, counts, filter, changes, removed,
+		href, edit, editingSection, confirm: params.get('confirm') ?? '', toast, error: edit ? '' : result.error, active: params.get('thread') ?? '', focus: params.get('at') ?? (editParam ? (editingSection?.slug ?? 'new') : ''),
+	};
+}
+
+export type DocReviewView = Exclude<Awaited<ReturnType<typeof loadDocReview>>, Response>;

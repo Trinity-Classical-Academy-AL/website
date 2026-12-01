@@ -1,0 +1,65 @@
+// School documents with a yearly lifecycle (handbooks, policies, procedures). See school-docs.ts.
+// No imports: schema.ts reads this at load.
+// A document has editions (one per school year); an edition has Markdown sections; staff
+// comment on sections in threads (a reply has parent_id). Per document: at most one
+// published and one draft edition.
+export const SCHOOL_DOCS_SCHEMA_SQL = `
+create table if not exists documents (
+  id uuid primary key,
+  slug text not null unique,
+  title text not null,
+  description text not null default '',
+  audience text not null default 'families' check (audience in ('families', 'staff')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create table if not exists document_editions (
+  id uuid primary key,
+  document_id uuid not null references documents(id) on delete cascade,
+  title text not null default '',
+  school_year text not null default '',
+  status text not null default 'draft' check (status in ('draft', 'published', 'archived')),
+  created_from_edition_id uuid references document_editions(id) on delete set null,
+  published_at timestamptz,
+  published_by text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create unique index if not exists document_editions_one_published on document_editions (document_id) where status = 'published';
+create unique index if not exists document_editions_one_draft on document_editions (document_id) where status = 'draft';
+create index if not exists document_editions_document on document_editions (document_id, created_at desc);
+create table if not exists document_sections (
+  id uuid primary key,
+  edition_id uuid not null references document_editions(id) on delete cascade,
+  slug text not null,
+  title text not null,
+  sort_order integer not null default 0,
+  body_markdown text not null default '',
+  updated_at timestamptz not null default now(),
+  updated_by text not null default '',
+  unique (edition_id, slug)
+);
+create index if not exists document_sections_edition on document_sections (edition_id, sort_order);
+-- A thread is a comment with no parent; replies point at it. Status lives on the thread.
+-- quote + quote_occurrence anchor a thread to a passage (the nth match of the quote in the
+-- section's rendered text; null = the only match). source/external_id keep imports idempotent.
+create table if not exists document_comments (
+  id uuid primary key,
+  section_id uuid not null references document_sections(id) on delete cascade,
+  parent_id uuid references document_comments(id) on delete cascade,
+  author_name text not null default '',
+  author_email text not null default '',
+  body text not null,
+  quote text not null default '',
+  quote_occurrence integer,
+  status text not null default 'open' check (status in ('open', 'resolved')),
+  resolved_by text not null default '',
+  resolved_at timestamptz,
+  source text not null default 'portal',
+  external_id text,
+  created_at timestamptz not null default now()
+);
+create index if not exists document_comments_section on document_comments (section_id, created_at);
+create index if not exists document_comments_parent on document_comments (parent_id);
+create unique index if not exists document_comments_external on document_comments (source, external_id) where external_id is not null;
+`;

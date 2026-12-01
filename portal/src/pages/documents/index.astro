@@ -1,0 +1,44 @@
+---
+import PageHeader from '../../components/ui/PageHeader.astro';
+import EmptyState from '../../components/ui/EmptyState.astro';
+import DataTable from '../../components/ui/DataTable.astro';
+import Row from '../../components/ui/Row.astro';
+import PortalLayout from '../../layouts/PortalLayout.astro';
+import { RouteTabs } from '../../components/RouteTabs.tsx';
+import { editionLabel, formatChicago, listPublishedDocs } from '@tca/school';
+
+/**
+ * Published school documents (handbook, policies) for families. Guardians also get
+ * tabs to their family's files and the school library (/g/documents).
+ * Families never see drafts, staff documents or comments.
+ */
+export const prerender = false;
+const family = Astro.locals.family;
+if (!family) return Astro.redirect('/');
+const roles = (Astro.locals.roles ?? family.roles) as string[];
+const docs = await listPublishedDocs(['families']);
+const guardian = roles.includes('guardian');
+---
+<PortalLayout title="Documents — TCA Portal" current="/documents" roles={family.roles} name={family.name} email={family.email}>
+	<PageHeader>
+		<h1>Documents</h1>
+		{guardian && <RouteTabs slot="tabs" client:load label="Documents" tabs={[
+			{ href: '/documents', label: 'Handbooks & policies', current: true },
+			{ href: '/g/documents', label: 'For your family', current: false },
+			{ href: '/g/documents?tab=library', label: 'School library', current: false },
+		]} />}
+	</PageHeader>
+	{docs.length === 0 ? (
+		<EmptyState><p class="h3">Nothing posted yet</p><p class="mute">The family handbook and school policies show here when they’re published.</p></EmptyState>
+	) : (
+		<DataTable columns={['Document', 'Edition', 'Updated']}>
+			{docs.map((doc) => (
+				<Row href={`/documents/${doc.slug}`}>
+					<td><strong>{doc.title}</strong>{doc.description && <span class="mute"> · {doc.description}</span>}</td>
+					<td>{editionLabel(doc.edition)}</td>
+					<td data-sort={doc.edition.publishedAt}>{formatChicago(doc.edition.publishedAt, false)}</td>
+				</Row>
+			))}
+		</DataTable>
+	)}
+</PortalLayout>

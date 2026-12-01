@@ -1,5 +1,5 @@
 /**
- * Handbook text helpers, shared by the server and the section editor's live preview
+ * School document text helpers, shared by the server and the review page's scripts
  * (so no Node imports). The Markdown is a small, safe subset: everything is escaped
  * first, then headings, paragraphs, lists, quotes, bold, italic and links are added
  * back. No raw HTML survives, and links keep only http(s), mailto, tel and #anchors.
@@ -35,8 +35,8 @@ function inline(text: string): string {
 }
 
 /**
- * Markdown to safe HTML. `headingStart` sets the level a single # maps to (the reader's
- * section titles are h2, so a section's own # headings start at h3).
+ * Markdown to safe HTML. `headingStart` sets the level a single # maps to (section titles
+ * are h2, so a section's own # headings start at h3).
  */
 export function renderMarkdown(markdown: string, headingStart = 3): string {
 	const lines = String(markdown ?? '').replace(/\r\n?/g, '\n').split('\n');
@@ -141,4 +141,33 @@ export function diffHtml(before: string, after: string): string {
 		const text = escapeHtml(part.text);
 		return part.kind === 'add' ? `<ins>${text}</ins>` : part.kind === 'remove' ? `<del>${text}</del>` : text;
 	}).join('');
+}
+
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" };
+/** Collapse runs of whitespace to one space; quotes are matched on this form. */
+export const normalizeSpace = (value: string) => String(value ?? '').replace(/\s+/g, ' ');
+
+/** A section's text as the reader sees it (rendered, tags dropped), whitespace collapsed. */
+export function docPlainText(markdown: string): string {
+	return normalizeSpace(renderMarkdown(markdown).replace(/<[^>]+>/g, '').replace(/&(amp|lt|gt|quot|#39);/g, (match, name: string) => ENTITIES[name])).trim();
+}
+
+/** Every start index of `quote` in `text` (both whitespace-collapsed). */
+export function quoteIndexes(text: string, quote: string): number[] {
+	const needle = normalizeSpace(quote).trim();
+	const hay = normalizeSpace(text);
+	if (!needle) return [];
+	const found: number[] = [];
+	for (let at = hay.indexOf(needle); at !== -1; at = hay.indexOf(needle, at + 1)) found.push(at);
+	return found;
+}
+
+/**
+ * Where a comment's quote sits in its section: the stored occurrence when it still
+ * exists, else the only match. -1 means unanchored (edited away, or ambiguous).
+ */
+export function findQuote(text: string, quote: string, occurrence: number | null | undefined): number {
+	const found = quoteIndexes(text, quote);
+	if (occurrence != null && occurrence >= 0 && occurrence < found.length) return found[occurrence];
+	return found.length === 1 ? found[0] : -1;
 }

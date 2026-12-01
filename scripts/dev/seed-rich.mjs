@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { assertLocalDev, isLocalDev } from '../../packages/school/src/dev/local-guard.ts';
 import { DEV_ACCOUNTS, DEV_PASSWORD } from '../../packages/school/src/dev/accounts.ts';
 import { EXAMPLE_FORMS } from './example-forms.mjs';
-import { seedHandbook } from './seed-handbook.mjs';
+import { seedSchoolDocs } from './seed-docs.mjs';
 
 export const fixtureId = name => {
   const hex = createHash('sha256').update(`tca-dev:${name}`).digest('hex');
@@ -55,7 +55,7 @@ export async function seedRich({ empty = false, ifEmpty = false } = {}) {
       form_assignments, classreach_events, classreach_families, classreach_students,
       classreach_guardians, classreach_sessions, classreach_alerts, classreach_sync_runs,
       students, prospect_children, announcement_reads, class_students, attendance, report_cards, grade_alerts, scores,
-      message_threads, message_reads, messages, handbook_comments, handbook_sections, handbook_editions restart identity`);
+      message_threads, message_reads, messages, document_comments, document_sections, document_editions, documents restart identity`);
     // Keep schema_version, one-time migration markers (*_v1, seed:*, announcement_reads_since).
     // Wiping those made the next dbReady() replay non-idempotent ALTERs (42710).
     await tx`delete from settings where key not in ('schema_version', 'announcement_reads_since') and key not like '%_v1' and key not like 'seed:%'`;
@@ -167,7 +167,7 @@ export async function seedRich({ empty = false, ifEmpty = false } = {}) {
     await insert('classreach_events',{classreach_id:'dev-chapel',title:'Morning chapel',starts_on:date(3),ends_on:date(3),approval:'approved',payload:tx.json({devFixture:true})});
     await insert('classreach_alerts',{id:'dev-offline',status:'ok',reason:'Local fixture only; no ClassReach connection.'});
     await insert('classreach_sync_runs',{id:fixtureId('sync'),status:'skipped',detail:'Local fixture only; no network.',finished_at:new Date()});
-    await seedHandbook(tx);
+    await seedSchoolDocs(tx);
     await insert('activity',{kind:'dev_seed',summary:'Disposable local demo data loaded'});
   });
   console.info(`[dev] Seeded ${empty?'empty states (role accounts only)':'rich demo data'}. Database is disposable.`);

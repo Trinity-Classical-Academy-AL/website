@@ -189,5 +189,5 @@ export * from './places.ts';
 export * from './event-series.ts';
 export { CAMPUS } from './campus.ts';
 export { familyTimeline, type FamilyTimelineRow } from './family-timeline.ts';
-export * from './handbook.ts';
-export { renderMarkdown, markdownToPlain, slugify, diffText, diffHtml, type DiffPart } from './handbook-text.ts';
+export * from './school-docs.ts';
+export { renderMarkdown, markdownToPlain, slugify, diffText, diffHtml, docPlainText, findQuote, quoteIndexes, normalizeSpace, type DiffPart } from './doc-text.ts';

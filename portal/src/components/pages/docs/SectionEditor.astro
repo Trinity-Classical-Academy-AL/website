@@ -1,0 +1,52 @@
+---
+import Field from '../../ui/Field.astro';
+import { diffHtml, renderMarkdown, type DocSection } from '@tca/school';
+
+/**
+ * A draft section edited in place: title, Markdown, and a Preview / Changes toggle
+ * (word by word against the published section with the same slug). Admins only.
+ */
+interface Props {
+	section: DocSection | null;
+	editionId: string;
+	csrf: string;
+	before: string | null;
+	compareLabel: string;
+	error: string;
+	fieldError: string;
+	cancelHref: string;
+	deleteHref: string;
+}
+const { section, editionId, csrf, before, compareLabel, error, fieldError, cancelHref, deleteHref } = Astro.props;
+const body = section?.body ?? '';
+---
+<form method="post" class="sd-edit" data-sd-editor>
+	{error && <p class="alert alert-err" role="alert">{error}</p>}
+	<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="save-section" /><input type="hidden" name="edition" value={editionId} />
+	{section && <input type="hidden" name="id" value={section.id} />}
+	<Field label="Section title" labelFor="sd-title" error={fieldError} input={{ id: 'sd-title', name: 'title', class: 'inp', value: section?.title ?? '', required: true, maxlength: 160, autofocus: !section }} />
+	<div class="sd-edit-grid">
+		<div class="field">
+			<label class="lbl" for="sd-body">Text</label>
+			<textarea id="sd-body" name="body" class="inp sd-src" rows="16" data-sd-src autofocus={Boolean(section)}>{body}</textarea>
+			<p class="hint">Markdown: # Heading · **bold** · _italic_ · - list · 1. numbered · &gt; quote · [link](https://…)</p>
+		</div>
+		<div class="sd-edit-view">
+			<span class="seg" role="group" aria-label="Show">
+				<a href="#" class="on" data-sd-tab="preview">Preview</a>
+				<a href="#" data-sd-tab="changes">Changes vs {compareLabel}</a>
+			</span>
+			<div class="sd-pane sd-body" data-sd-pane="preview" set:html={renderMarkdown(body) || '<p class="mute">Nothing written yet.</p>'} />
+			<div class="sd-pane sd-diff" data-sd-pane="changes" hidden>
+				{before !== null ? <div data-sd-diff set:html={diffHtml(before, body)} /> : <p class="mute small">Not in the {compareLabel} edition. This section is new.</p>}
+			</div>
+			<textarea hidden data-sd-before aria-hidden="true">{before ?? ''}</textarea>
+		</div>
+	</div>
+	<div class="sd-edit-acts">
+		{section && <a class="btn btn-gd btn-sm" href={deleteHref}>Delete section</a>}
+		<span class="grow"></span>
+		<a class="btn btn-s btn-sm" href={cancelHref}>Cancel</a>
+		<button class="btn btn-p btn-sm" data-busy="Saving…">Save section</button>
+	</div>
+</form>

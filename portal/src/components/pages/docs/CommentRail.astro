@@ -1,0 +1,76 @@
+---
+import { formatChicago, type DocThread } from '@tca/school';
+
+/**
+ * Comments beside the document (Google Docs style). On a wide screen the cards sit
+ * next to the passage they quote (scripts/doc-review.ts lines them up); on a phone the
+ * rail is a side sheet opened from the Comments button. The composer is filled in by
+ * selecting text in the document. Archived editions are read-only.
+ */
+interface Props {
+	threads: DocThread[];
+	filter: 'open' | 'resolved' | 'all';
+	counts: { open: number; resolved: number };
+	csrf: string;
+	editionId: string;
+	readOnly: boolean;
+	href: (extra?: Record<string, string>) => string;
+}
+const { threads, filter, counts, csrf, editionId, readOnly, href } = Astro.props;
+const who = (item: { authorName: string; authorEmail: string }) => item.authorName || item.authorEmail || 'Someone';
+const back = href(filter !== 'open' ? { filter } : {});
+---
+<aside class="sd-rail" data-sd-rail aria-label="Comments">
+	<div class="sd-rail-h">
+		<div class="sd-rail-t"><strong>Comments</strong><span class="mute">{counts.open} open</span><button type="button" class="sd-x" data-sd-rail-close aria-label="Close comments">×</button></div>
+		<div class="sd-rail-f">
+			<span class="seg" role="group" aria-label="Show">
+				<a class:list={[filter === 'open' && 'on']} href={href()}>Open</a>
+				<a class:list={[filter === 'resolved' && 'on']} href={href({ filter: 'resolved' })}>Resolved{counts.resolved > 0 && ` ${counts.resolved}`}</a>
+				<a class:list={[filter === 'all' && 'on']} href={href({ filter: 'all' })}>All</a>
+			</span>
+			{counts.open > 0 && filter !== 'resolved' && <span class="sd-step"><button type="button" class="btn btn-g btn-sm" data-sd-step="-1" aria-label="Previous open comment">↑</button><span class="mute small" data-sd-step-n></span><button type="button" class="btn btn-g btn-sm" data-sd-step="1" aria-label="Next open comment">↓</button></span>}
+		</div>
+	</div>
+	<div class="sd-cards" data-sd-cards>
+		{!readOnly && <form method="post" class="sd-card sd-compose" data-sd-composer hidden>
+			<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="comment" /><input type="hidden" name="edition" value={editionId} />
+			<input type="hidden" name="section" data-sd-f="section" /><input type="hidden" name="quote" data-sd-f="quote" /><input type="hidden" name="occurrence" data-sd-f="occurrence" />
+			<blockquote class="sd-q" data-sd-f="preview"></blockquote>
+			<textarea class="inp" name="body" rows="3" placeholder="Add a comment" aria-label="Comment" required></textarea>
+			<div class="sd-card-acts"><button type="button" class="btn btn-g btn-sm" data-sd-cancel>Cancel</button><button class="btn btn-p btn-sm" data-busy="Saving…">Comment</button></div>
+		</form>}
+		{threads.map((thread) => (
+			<article class:list={['sd-card', thread.status === 'resolved' && 'done', !thread.anchored && 'loose']} id={`t-${thread.id}`} data-sd-thread={thread.id} data-sd-section={thread.sectionId} data-sd-quote={thread.quote} data-sd-occ={thread.quoteOccurrence ?? ''} data-sd-status={thread.status}>
+				<button type="button" class="sd-card-q" data-sd-goto>
+					{thread.anchored ? <span class="sd-q">{thread.quote}</span> : <span class="sd-loose"><span class="badge b-gray">Unanchored</span>{thread.sectionTitle}</span>}
+				</button>
+				<div class="sd-c">
+					<p class="sd-c-h"><strong>{who(thread)}</strong><span class="mute">{formatChicago(thread.createdAt)}</span>{thread.status === 'resolved' && <span class="badge b-gray">Resolved</span>}</p>
+					<p class="sd-c-b">{thread.body}</p>
+				</div>
+				{thread.replies.map((reply) => (
+					<div class="sd-c sd-reply">
+						<p class="sd-c-h"><strong>{who(reply)}</strong><span class="mute">{formatChicago(reply.createdAt)}</span></p>
+						<p class="sd-c-b">{reply.body}</p>
+					</div>
+				))}
+				{thread.status === 'resolved' && thread.resolvedBy && <p class="mute small">Resolved by {thread.resolvedBy}</p>}
+				{!readOnly && <div class="sd-card-acts">
+					<form method="post" class="sd-reply-f">
+						<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="comment" /><input type="hidden" name="edition" value={editionId} /><input type="hidden" name="section" value={thread.sectionId} /><input type="hidden" name="parent" value={thread.id} />
+						<textarea class="inp" name="body" rows="1" placeholder="Reply" aria-label={`Reply to ${who(thread)}`} required></textarea>
+						<button class="btn btn-s btn-sm" data-busy="Sending…">Reply</button>
+					</form>
+					<form method="post">
+						<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="thread-status" /><input type="hidden" name="edition" value={editionId} /><input type="hidden" name="id" value={thread.id} /><input type="hidden" name="back" value={back} />
+						<button class="btn btn-g btn-sm" name="status" value={thread.status === 'open' ? 'resolved' : 'open'}>{thread.status === 'open' ? 'Resolve' : 'Reopen'}</button>
+					</form>
+				</div>}
+			</article>
+		))}
+		{threads.length === 0 && <p class="sd-none mute small" data-sd-none>{filter === 'resolved' ? 'No resolved comments.' : readOnly ? 'No comments on this edition.' : 'No open comments. Select text in the document to comment on it.'}</p>}
+	</div>
+</aside>
+<button type="button" class="btn btn-s btn-sm sd-rail-open" data-sd-rail-open>Comments{counts.open > 0 && <span class="sd-count">{counts.open}</span>}</button>
+<button type="button" class="sd-float" data-sd-float hidden>Comment</button>

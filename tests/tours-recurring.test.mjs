@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import postgres from 'postgres';
 import { db, dbReady, chicagoToday, addTourSlot, deleteTourSlot, familyTourView, saveSlotBooking, listAdminTours, listTourSlotSummary,
-	listSeries, saveSeries, skipSeriesDate, deleteSeries, materializeSeriesOccurrences, listSeriesOccurrences, nextSeriesDates, bookingWindowEnd, replyToTourRequest, acceptProposedHold, TOUR_NOTE, websiteTourSlots } from '@tca/school';
+	listSeries, saveSeries, skipSeriesDate, deleteSeries, materializeSeriesOccurrences, listSeriesOccurrences, nextSeriesDates, bookingWindowEnd, replyToTourRequest, acceptProposedHold, TOUR_NOTE, websiteTourSlots, startedBy } from '@tca/school';
 import { handleAdmissionsRequest } from '../src/lib/admissions/http.ts';
 
 const dbtest = (name, fn) => test(name, { skip: !process.env.DATABASE_URL }, fn);
@@ -196,6 +196,10 @@ dbtest('public API returns the rule summary and only the next three open publish
 	await f.slot({ date: addDays(today, -1) });
 	const oneOff = await f.slot({ date: tomorrow });
 	await f.slot({ date: tomorrow, start: '03:01', end: '03:31', published: false });
+	// Today at midnight has always started: offered neither on the website nor on /tour, though its date is today.
+	const started = await f.slot({ date: today, start: '00:00', end: '00:30' });
+	const familySlots = (await familyTourView(f.families[1])).slots;
+	assert.ok(familySlots.some(s => s.id === oneOff.id) && !familySlots.some(s => s.id === started.id));
 	const response = await handleAdmissionsRequest(new Request('http://localhost/api/tour-slots'));
 	assert.equal(response.status, 200);
 	const body = await response.json();
@@ -203,7 +207,9 @@ dbtest('public API returns the rule summary and only the next three open publish
 	assert.equal(body.slots.length, 3); assert.ok(body.slots.every(s => s.open && s.type && s.when));
 	assert.equal(body.slots[0].when, (await listTourSlotSummary()).find(s => s.id === oneOff.id).when);
 	assert.ok(!body.slots.some(s => s.when === full.when));
-	const expected = (await listTourSlotSummary()).filter(s => s.published && s.date >= today && s.taken < s.capacity).slice(0,3).map(s => s.when);
+	const startedWhen = (await listTourSlotSummary()).find(x => x.id === started.id).when;
+	assert.ok(!body.slots.some(s => s.when === startedWhen), 'a time that already started is not offered');
+	const expected = (await listTourSlotSummary()).filter(s => s.published && s.date >= today && !startedBy(s.date, s.start, today) && s.taken < s.capacity).slice(0,3).map(s => s.when);
 	assert.deepEqual(body.slots.map(s => s.when), expected);
 	await db()`update schedule_series set published = false`;
 	assert.equal((await websiteTourSlots()).summary, null);

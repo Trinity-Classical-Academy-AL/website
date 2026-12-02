@@ -4,7 +4,7 @@ import Timeline, { type TimelineEntry } from '../../../components/ui/Timeline.as
 import ActivityFeed from '../../../components/pages/families/ActivityFeed.astro';
 import NextStepCard from '../../../components/pages/families/NextStepCard.astro';
 import EmptyState from '../../../components/ui/EmptyState.astro';
-import ConfirmDialog from '../../../components/ui/ConfirmDialog.astro';
+import EnrollSheet from '../../../components/pages/families/EnrollSheet.astro';
 import PageHeader from '../../../components/ui/PageHeader.astro';
 import Toast from '../../../components/ui/Toast.astro';
 import StudentSheet from '../../../components/pages/family/StudentSheet.astro';
@@ -26,7 +26,7 @@ const family = Astro.locals.family;
 if (!family) return Astro.redirect('/');
 const page = await loadFamily(Astro, family);
 if (page instanceof Response) return page;
-const { guardians, subject, householdName, displayName, self, csrf, error, students, emails, kids, tours, requests, directory, focus, feed, step, toast, contactedLabel, confirmingEnroll, activity } = page;
+const { guardians, subject, householdName, displayName, self, csrf, error, students, emails, kids, tours, requests, directory, focus, feed, step, toast, contactedLabel, enrollDraft, enrolling, activity } = page;
 const enrolled = subject.roles.includes('guardian');
 // No tour to change: the Tours panel offers one (unless the next step's button already does).
 const offerTour = !enrolled && !!directory && canProposeTour(directory) && !stepProposesTour(step);
@@ -57,11 +57,11 @@ const events: TimelineEntry[] = [
 	<PageHeader>
 		<div><a class="back" href="/admin/families">Families</a><h1>{displayName}</h1><a class="sh-ic sh-open" href={`${self}?sheet=name`} aria-label="Edit family name" title="Edit family name"><Icon name="edit" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" /></a>{directory && <span class:list={['badge', enrolled ? 'b-green' : 'b-gray']}>{stageLabel(directory.stage)}</span>}</div>
 		<Fragment slot="actions">
-			{!enrolled && <a class="btn btn-p btn-sm" href={`${self}?enroll=1`}>Mark enrolled</a>}
+			{!enrolled && <a class="btn btn-p btn-sm" href={`${self}?enroll=1`}>Mark as enrolled</a>}
 		</Fragment>
 	</PageHeader>
 	{toast && <Toast>{toast}</Toast>}
-	{error && !page.tourRequest && <p class="alert alert-err" role="alert">{error}</p>}
+	{error && !page.tourRequest && !enrolling && <p class="alert alert-err" role="alert">{error}</p>}
 	{step && !enrolled && (step.key !== 'none' || step.primary || step.secondary) && <NextStepCard step={step} csrf={csrf} />}
 	<div class="dgrid">
 		<div class="dcol">
@@ -142,5 +142,5 @@ const events: TimelineEntry[] = [
 	{page.tourRequest && <TourRequestSheet slot="overlay" request={page.tourRequest} csrf={csrf} error={error} draft={page.tourDraft} openUrl={`${self}?tour=1`} closeUrl={self} />}
 	<StudentSheet slot="overlay" view={page} />
 	<GuardianSheet slot="overlay" view={page} />
-	<div slot="overlay"><ConfirmDialog overlay={{ "class": "ov", "hidden": !confirmingEnroll }} dialog={{ "class": "dlg", "role": "alertdialog", "aria-modal": "true", "aria-label": "Mark enrolled" }} openUrl={`${self}?enroll=1`} closeUrl={self}><h2 class="h2">Mark {subject.name || 'this family'} as enrolled?</h2><p class="soft">They’ll see the Family section of the portal. Add students afterward.</p><div class="acts" style="justify-content:flex-end"><a class="btn btn-s" href={self}>Cancel</a><form method="post" data-enhance data-optimistic="close-sheet"><input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="enroll" /><button class="btn btn-p">Mark enrolled</button></form></div></ConfirmDialog></div>
+	{enrollDraft && <EnrollSheet slot="overlay" familyId={subject.id} name={displayName} csrf={csrf} error={enrolling ? error : undefined} draft={enrollDraft} openUrl={`${self}?enroll=1`} closeUrl={self} />}
 </PortalLayout>

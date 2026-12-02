@@ -27,6 +27,10 @@ test('next step: one clear action per situation', async () => {
 	assert.deepEqual([decide.primary.fields.status, decide.secondary.fields.status], ['approved', 'declined']);
 	assert.equal(step(row({ stage: 'applied', applications: [app('application_submitted')] })).key, 'review');
 	assert.equal(step(row({ stage: 'applied', applications: [app('accepted')] })).key, 'resend');
+	// Accepted with a portal account: the main button moves them to Enrolled (no email); resending the link is secondary.
+	const accepted = step(row({ stage: 'applied', account: { id: 'f1', tour: '' }, applications: [app('accepted')] }));
+	assert.deepEqual([accepted.key, accepted.primary.label, accepted.primary.href, accepted.secondary.action], ['resend', 'Mark as enrolled', '?enroll=1', 'resend-classreach']);
+	assert.equal(step(row({ stage: 'applied', applications: [app('accepted')] })).primary.action, 'resend-classreach', 'no account: nothing to enroll yet');
 	assert.equal(step(row({ stage: 'applied', applications: [app('declined')] })).key, 'none', 'closed applications ask nothing');
 	assert.equal(step(row({ stage: 'account', tour: 'Time requested' })).key, 'propose');
 	assert.equal(step(row({ stage: 'account', tour: 'Time proposed: Thursday, December 3, 2026, 9:00 AM–10:00 AM' })).key, 'waiting', 'once we propose a time, it waits on the family');

@@ -82,11 +82,14 @@ export function nextStep(row: DirectoryFamily, interview: { date: string; when: 
 	if (app) {
 		// Acting on the application answers the family's open inquiries too (an interview request is answered by the invitation).
 		const status = (value: string, label: string, confirm?: string, danger = false): StepAction => ({ kind: 'post', label, action: 'app-status', fields: { id: app.id, status: value, inquiry: open.map((inquiry) => inquiry.id) }, confirm, confirmYes: label, danger });
+		const resend: StepAction = { kind: 'post', label: 'Resend the link', action: 'resend-classreach', fields: { id: app.id }, confirm: 'Email them the ClassReach sign-up link again?', confirmYes: 'Resend' };
 		if (app.status === 'accepted') return {
 			key: 'resend', tone: 'wait',
 			title: 'Accepted. Waiting for their ClassReach account',
-			detail: 'They were emailed the ClassReach sign-up link. Once they finish, they show as enrolled.',
-			primary: { kind: 'post', label: 'Resend the link', action: 'resend-classreach', fields: { id: app.id }, confirm: 'Email them the ClassReach sign-up link again?', confirmYes: 'Resend' },
+			detail: row.account ? 'They were emailed the ClassReach sign-up link. Once they’re set up (or if they already attend), mark them enrolled. No email is sent.' : 'They were emailed the ClassReach sign-up link.',
+			// Marking enrolled is the step that moves them to Enrolled; resending emails the family again.
+			primary: row.account ? { kind: 'link', label: 'Mark as enrolled', href: '?enroll=1' } : resend,
+			secondary: row.account ? resend : undefined,
 		};
 		if (app.status === 'application_submitted') return {
 			key: 'review', tone: 'act',

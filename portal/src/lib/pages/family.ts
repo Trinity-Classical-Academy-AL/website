@@ -2,12 +2,12 @@ import type { AstroGlobal } from 'astro';
 import { runActions, redirectOnSuccess, toastFrom } from '../actions.ts';
 import { csrfToken } from '../security.ts';
 import {
-	addFamilyNote, addGuardianEmail, familyTimeline, addIncomingNote, answerJoinRequest, familyTourView, listJoinRequests, getFamily, grantRoles, incomingDate, listFamilyAccounts,
+	addFamilyNote, addGuardianEmail, familyTimeline, addIncomingNote, answerJoinRequest, familyTourView, listJoinRequests, getFamily, incomingDate, listFamilyAccounts,
 	listIncoming, listProspectChildren, listApplications, listGuardians, listSignInEmails, listStudents, listUpdateSignups, markContacted, readHouseholdName, 
-	removeStudent, saveHouseholdName, saveStudent, getTourRequest,
+	removeStudent, saveHouseholdName, saveStudent, getTourRequest, enrollmentDraft,
 } from '@tca/school';
 import { TOUR_REQUEST_TOASTS, newTour, tourRequestActions } from './tour-request.ts';
-import { buildDirectory, familyFeed, interviewDates, nextStepActions } from './families.ts';
+import { buildDirectory, familyFeed, interviewDates, markEnrolledFrom, nextStepActions } from './families.ts';
 import { canProposeTour, nextStep } from '../next-step.ts';
 
 /**
@@ -36,9 +36,11 @@ export async function loadFamily(Astro: AstroGlobal, family: NonNullable<AstroGl
 			return { redirect: self };
 		},
 		guardian: async (form) => redirectOnSuccess(await addGuardianEmail({ familyId: subject.id, email: String(form.get('email') ?? ''), label: String(form.get('label') ?? '') }), `${self}?added=1`),
-		enroll: async () => {
-			await grantRoles(subject.id, Array.from(new Set([...subject.roles.filter((role) => role !== 'prospect'), 'guardian' as const])));
-			return { redirect: `${self}?enrolled=1` };
+		// Same form as the Families sheet: enrolls the children, no email.
+		'mark-enrolled': async (form) => {
+			form.set('family', subject.id);
+			const outcome = await markEnrolledFrom(Astro, form, by);
+			return outcome.ok ? { redirect: `${self}?${new URLSearchParams({ enrolled: outcome.warnings.join(' ') || '1' })}` } : { error: outcome.error };
 		},
 		'family-name': async (form) => {
 			await saveHouseholdName(subject.id, String(form.get('name') ?? ''));
@@ -84,12 +86,14 @@ export async function loadFamily(Astro: AstroGlobal, family: NonNullable<AstroGl
 	const toast = toastFrom(Astro.url, {
 		...TOUR_REQUEST_TOASTS,
 		saved: 'Student saved.', added: 'Email added.', renamed: 'Family name saved.', merged: 'Families combined.', declined: 'Request declined.',
-		enrolled: () => `${subject.name || 'This family'} is enrolled. Add students below.`,
+		enrolled: (value) => `Marked enrolled. No email was sent.${value === '1' ? '' : ` ${value}`}`,
 	});
 	return {
 		subject, householdName, displayName: householdName || subject.name || subject.email, self, csrf, error: actionResult.error, by, students, emails, guardians, kids, tours, requests, directory, focus, feed, step, activity,
 		grades, sheet, editing, editFirst, editRest, toast, tourRequest, tourDraft,
-		confirmingEnroll: Astro.url.searchParams.get('enroll') === '1',
+		// Mark as enrolled: rendered hidden for any prospective family, so ?enroll=1 opens at once.
+		enrollDraft: subject.roles.includes('guardian') ? null : await enrollmentDraft(subject.id),
+		enrolling: Astro.url.searchParams.get('enroll') === '1',
 		contactedLabel: `${by} · ${incomingDate(new Date().toISOString())}`,
 	};
 }

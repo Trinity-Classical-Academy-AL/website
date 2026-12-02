@@ -2,6 +2,7 @@
 import ContactEmail from './ContactEmail.astro';
 import ActivityFeed from './ActivityFeed.astro';
 import NextStepCard from './NextStepCard.astro';
+import EnrollSheet from './EnrollSheet.astro';
 import Timeline from '../../ui/Timeline.astro';
 import Sheet from '../../ui/Sheet.astro';
 import SheetHeader from '../../ui/SheetHeader.astro';
@@ -11,7 +12,7 @@ import { formatChicago, incomingDate, incomingDetailsText, inquiryDetailsText, t
 import { stageLabel, type FamilyDirectoryView } from '../../../lib/pages/families.ts';
 import { canProposeTour, stepProposesTour } from '../../../lib/next-step.ts';
 interface Props { view: FamilyDirectoryView }
-const { selected: row, focus, feed, by, csrf, error, closeUrl, href, contactedLabel, stepOf } = Astro.props.view;
+const { selected: row, focus, feed, by, csrf, error, closeUrl, href, contactedLabel, stepOf, enrollDraft } = Astro.props.view;
 const step = row ? stepOf(row) : null;
 const cap = (text: string) => text ? text[0].toUpperCase() + text.slice(1) : text;
 // Where an inquiry came in, in plain words (row.source is an internal form name).
@@ -20,10 +21,15 @@ const channel = (inquiry: IncomingRow) => inquiry.externalSource === 'formaloo' 
 const details = (inquiry: IncomingRow) => inquiry.externalSource ? incomingDetailsText(inquiry.details) : inquiryDetailsText(inquiry.details as any);
 const emailId = row?.account?.id ?? row?.inquiries[0]?.id;
 const profile = row?.account ? `/admin/families/${row.account.id}` : null;
+// A family already at the school (or done enrolling) moves to Enrolled from here: no email.
+const canEnroll = !!row?.account && row.stage !== 'enrolled';
+// Duplicates are merged from the list: search by last name, tick both, Merge families.
+const surname = (row?.name || '').trim().split(/\s+/).at(-1) || row?.emails[0] || '';
 // No tour to change: the Tour row offers one (unless the next step's button already does).
 const offerTour = !!row && canProposeTour(row) && !stepProposesTour(step);
 ---
-{row && <Sheet openUrl={href({ family: row.key })} closeUrl={closeUrl} dialog={{ role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Family details' }}>
+{row && enrollDraft && row.account ? <EnrollSheet familyId={row.account.id} name={row.name || row.emails[0]} csrf={csrf} error={error} draft={enrollDraft} openUrl={href({ family: row.key, enroll: '1' })} closeUrl={href({ family: row.key })} />
+: row && <Sheet openUrl={href({ family: row.key })} closeUrl={closeUrl} dialog={{ role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Family details' }}>
 	<SheetHeader closeHref={closeUrl}><div class="sh-tt sh-tt-row"><h2 class="h2">{row.name || row.emails[0]}</h2>{profile && <a class="sh-ic sh-open" href={profile} aria-label="Open full family page" title="Open full family page"><Icon name="expand" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" /></a>}</div></SheetHeader>
 	<SheetBody>
 		{error && <p class="alert alert-err" role="alert">{error}</p>}
@@ -32,12 +38,13 @@ const offerTour = !!row && canProposeTour(row) && !stepProposesTour(step);
 			<dl class="kv">
 				{row.emails.map((email, index) => <div><dt>{index === 0 ? (row.emails.length > 1 ? 'Emails' : 'Email') : ''}</dt><dd>{emailId ? <ContactEmail id={emailId} email={email} csrf={csrf} label={contactedLabel} account={!!row.account} /> : <a href={`mailto:${email}`}>{email}</a>}</dd></div>)}
 				{row.phone && <div><dt>Phone</dt><dd><a href={`tel:${row.phone}`}>{row.phone}</a></dd></div>}
-				<div><dt>Stage</dt><dd><span class:list={['badge', row.stage === 'enrolled' ? 'b-green' : 'b-gray']}>{stageLabel(row.stage)}</span>{row.priorYear && <span class="badge b-gray">Prior year</span>}{row.alreadyFamily && <span class="badge b-gray">Already a family</span>}</dd></div>
+				<div><dt>Stage</dt><dd><span class:list={['badge', row.stage === 'enrolled' ? 'b-green' : 'b-gray']}>{stageLabel(row.stage)}</span>{row.priorYear && <span class="badge b-gray">Prior year</span>}{row.alreadyFamily && <span class:list={['badge', canEnroll ? 'b-gold' : 'b-gray']}>Already a family</span>}{canEnroll && <a class="btn btn-s btn-sm" href={href({ family: row.key, enroll: '1' })}>Mark as enrolled</a>}</dd></div>
 				{row.children.length > 0 && <div><dt>Children</dt><dd>{row.children.join(', ')}</dd></div>}
 				{(row.tour || offerTour) && <div><dt>Tour</dt><dd class="kv-wrap">{row.tour || 'None'}{offerTour && <> · <a href={href({ family: row.key, tour: '1' })}>Propose a tour time</a></>}</dd></div>}
 				<div><dt>Contacted</dt><dd>{row.contactedAt ? `${incomingDate(row.contactedAt)} · ${row.contactedBy || 'Staff'}` : 'Not yet'}</dd></div>
 				<div><dt>First seen</dt><dd>{formatChicago(row.firstAt, false)}</dd></div>
 			</dl>
+			{row.stage !== 'enrolled' && <p class="sh-hint">Same household as another family? <a href={`/admin/families?q=${encodeURIComponent(surname)}`}>Find them</a>, tick both, then choose Merge families.</p>}
 		</section>
 		{(row.inquiries.length > 0 || row.updates.length > 0 || row.account) && <section class="sh-sec">
 			<h3 class="sh-k">Timeline</h3>

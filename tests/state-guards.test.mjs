@@ -145,7 +145,8 @@ test('the rest of the rules are wired where the audit found them', () => {
 	assert.match(apps, /emailed_stages/, 'stage emails go once per application');
 	assert.match(apps, /releaseInterview/, 'closing an application releases its interview time');
 	assert.match(apps, /and status = 'pending' returning id/, 'signing an agreement enrolls only an open enrollment');
-	assert.match(apps, /if \(prior && String\(prior\.status\) === input\.status\) return \{ ok: true \}/, 'same enrollment status again sends nothing');
+	// setChildEnrollment and markFamilyEnrolled share writeEnrollment: the same status again writes and emails nothing.
+	assert.match(apps, /if \(prior && String\(prior\.status\) === input\.status\) return false;/, 'same enrollment status again sends nothing');
 	const forms = read('packages/school/src/docs-forms.ts');
 	assert.match(forms, /app\.status in \('interview', 'approved'\)/, 'a closed application closes its open forms');
 	const hiring = read('packages/school/src/hiring.ts');

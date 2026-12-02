@@ -71,7 +71,8 @@ export async function familyTourView(familyId: string, today = chicagoToday(), k
 	`]);
 	return {
 		summary: await publishedTourSummary(),
-		slots: slots.map((row) => ({
+		// A time that has already started today can't be booked (reserve refuses it), so it isn't offered; the family's own booking stays as history.
+		slots: slots.filter((row) => row.mine || !startedBy(String(row.slot_date), String(row.start_time), today)).map((row) => ({
 			id: String(row.id),
 			seriesId: row.series_id ? String(row.series_id) : '',
 			date: String(row.slot_date),

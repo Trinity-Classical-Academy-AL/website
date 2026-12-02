@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import postgres from 'postgres';
-import { db, dbReady, chicagoToday, addTourSlot, deleteTourSlot, familyTourView, saveSlotBooking, listAdminTours, listTourSlotSummary,
+import { db, dbReady, chicagoToday, slotStarted, addTourSlot, deleteTourSlot, familyTourView, saveSlotBooking, listAdminTours, listTourSlotSummary,
 	listSeries, saveSeries, skipSeriesDate, deleteSeries, materializeSeriesOccurrences, listSeriesOccurrences, nextSeriesDates, bookingWindowEnd, replyToTourRequest, acceptProposedHold, TOUR_NOTE, websiteTourSlots } from '@tca/school';
 import { handleAdmissionsRequest } from '../src/lib/admissions/http.ts';
 
@@ -70,8 +70,13 @@ dbtest('a skipped occurrence never returns through any list; restore regenerates
 	assert.ok((await occurrences(rule.id)).some(s => s.date === slot.date));
 });
 
+// Bookings refuse a time that has already started (Chicago clock). Rules that begin today
+// at 04:10 would hand these tests a started occurrence on a Wednesday or Thursday, so the
+// tests that book start their rule tomorrow, or book the first occurrence not yet started.
+const notStarted = list => list.filter(s => !slotStarted(s.date, s.start));
+
 dbtest('edits update only unbooked future occurrences, preserving booked dates and past rows', async t => {
-	const f = await fixtures(t), rule = await f.rule();
+	const f = await fixtures(t), rule = await f.rule({ startsOn: addDays(today, 1) });
 	const [booked, unbooked] = await occurrences(rule.id);
 	assert.ok((await f.book(booked.id, undefined, 4)).ok);
 	const pastId = randomUUID();
@@ -107,7 +112,7 @@ dbtest('editing a fully materialized series does not recreate past dates at the 
 });
 
 dbtest('skip cancels booked holds; deleting a rule cancels future bookings and keeps the past', async t => {
-	const f = await fixtures(t), rule = await f.rule();
+	const f = await fixtures(t), rule = await f.rule({ startsOn: addDays(today, 1) });
 	const [first, second] = await occurrences(rule.id);
 	assert.ok((await f.book(first.id)).ok);
 	assert.ok((await skipSeriesDate(rule.id, first.date)).ok);
@@ -188,7 +193,7 @@ dbtest('public API returns the rule summary and only the next three open publish
 	const rule = await f.rule({ start: '08:20', end: '09:10' });
 	await f.rule({ start: '08:21', end: '09:11', weekdays: [5] });
 	await f.rule({ start: '08:22', end: '09:12', weekdays: [1], published: false });
-	const [full] = await occurrences(rule.id); assert.ok((await f.book(full.id)).ok);
+	const [full] = notStarted(await occurrences(rule.id)); assert.ok((await f.book(full.id)).ok);
 	await f.slot({ date: addDays(today, -1) });
 	const oneOff = await f.slot({ date: today });
 	await f.slot({ date: today, start: '03:01', end: '03:31', published: false });

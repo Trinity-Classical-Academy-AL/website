@@ -38,7 +38,8 @@ try {
 	assert.ok(rule); assert.equal(rule.published, false);
 	// Tours live on the calendar now: a weekly tour is one schedule that puts a Tour item on each of its dates.
 	const month = '/admin/calendar?type=tour&m=2026-12';
-	const itemLink = id => page.locator(`a[href="${month}&item=${encodeURIComponent(`tour:${id}`)}"]:visible`);
+	const monthOf = date => `/admin/calendar?type=tour&m=${date.slice(0, 7)}`;
+	const itemLink = (id, m = month) => page.locator(`a[href="${m}&item=${encodeURIComponent(`tour:${id}`)}"]:visible`);
 	const sheet = page.locator('.ssheet:visible');
 	const editRule = async () => {
 		const [first] = (await listTourSlotSummary()).filter(s => s.seriesId === rule.id).sort((a, b) => a.date.localeCompare(b.date));
@@ -90,24 +91,27 @@ try {
 	await sheet.getByRole('button', { name: 'Save', exact: true }).click();
 	await page.waitForURL(url => url.searchParams.has('saved'));
 	assert.equal((await listSeries()).find(s => s.id === rule.id).bookingWindowDays, 92);
-	// Skip one date from its sheet; families can no longer book it.
-	const [occurrence] = (await listTourSlotSummary()).filter(s => s.seriesId === rule.id).sort((a, b) => a.date.localeCompare(b.date));
-	const skipped = occurrence.date;
-	await page.goto(`${base}${month}&item=${encodeURIComponent(`tour:${occurrence.id}`)}`, { waitUntil: 'networkidle' });
+	// Skip one date from its sheet; families can no longer book it. It is restored and booked
+	// below, so use the first date after today: booking refuses times that have already started,
+	// and the seeded series' times today may already be past, depending on when this runs.
+	const [occurrence] = (await listTourSlotSummary()).filter(s => s.seriesId === rule.id && s.date > chicagoToday()).sort((a, b) => a.date.localeCompare(b.date));
+	assert.ok(occurrence);
+	const skipped = occurrence.date, skippedMonth = monthOf(skipped);
+	await page.goto(`${base}${skippedMonth}&item=${encodeURIComponent(`tour:${occurrence.id}`)}`, { waitUntil: 'networkidle' });
 	// Delete → This date skips just this one (Google Calendar style).
 	await sheet.locator('details.del-menu > summary').click();
 	await sheet.getByRole('menuitem', { name: 'This date', exact: true }).click();
 	await page.locator('.confirm-ov [data-yes]').click();
 	await page.waitForURL(url => url.searchParams.has('deleted'));
 	assert.equal((await listTourSlotSummary()).some(s => s.seriesId === rule.id && s.date === skipped), false);
-	await page.goto(base + month, { waitUntil: 'networkidle' });
-	assert.equal(await itemLink(occurrence.id).count(), 0);
+	await page.goto(base + skippedMonth, { waitUntil: 'networkidle' });
+	assert.equal(await itemLink(occurrence.id, skippedMonth).count(), 0);
 	await familyPage.goto(base + '/tour', { waitUntil: 'networkidle' });
 	assert.equal(await familyPage.locator(`[name=slotId][value="${occurrence.id}"]`).count(), 0);
 	assert.ok((await familyPage.locator('body').innerText()).includes(TOUR_NOTE));
 	// Restore from any other date of the same tour: its sheet lists the skipped dates.
 	const other = (await listTourSlotSummary()).filter(s => s.seriesId === rule.id).sort((a, b) => a.date.localeCompare(b.date))[0];
-	await page.goto(`${base}${month}&item=${encodeURIComponent(`tour:${other.id}`)}`, { waitUntil: 'networkidle' });
+	await page.goto(`${base}${monthOf(other.date)}&item=${encodeURIComponent(`tour:${other.id}`)}`, { waitUntil: 'networkidle' });
 	await sheet.locator(`[data-skipped-date="${skipped}"]`).getByRole('button', { name: 'Restore', exact: true }).click();
 	await page.waitForURL(url => url.searchParams.has('saved'));
 	assert.equal((await listSeries()).find(s => s.id === rule.id).skipDates.includes(skipped), false);

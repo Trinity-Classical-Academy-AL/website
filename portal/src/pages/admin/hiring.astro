@@ -133,7 +133,7 @@ const NOTE_KIND: Record<string, string> = { note: 'Note', recommendation: 'Recom
 				{result.error && <p class="alert alert-err" role="alert">{result.error}</p>}
 				<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="link" />
 				<label class="field"><span class="lbl">Link</span><input class="inp" type="url" name="url" value={fullLink} placeholder="https://trinity-classicalalabama.formaloo.me/…" /></label>
-				<p class="mute small">Used only for candidates without a portal account. Everyone else gets the Teacher full application form (Documents & forms → Forms, “Used for: Teacher full application”) on their Teaching page.</p>
+				<p class="mute small">Used only for candidates without a portal account. Everyone else gets the Teacher full application form (Documents → Forms, “Used for: Teacher full application”) on their Teaching page.</p>
 			</SheetBody>
 			<SheetFooter><span class="grow"></span><a class="btn btn-s" href={closeUrl}>Cancel</a><button class="btn btn-p" data-busy="Saving…">Save</button></SheetFooter>
 		</form>

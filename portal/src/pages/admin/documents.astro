@@ -17,9 +17,9 @@ const page = await loadDocuments(Astro, family);
 if (page instanceof Response) return page;
 const { tab, toast } = page;
 ---
-<PortalLayout title="Documents & forms — TCA Portal" current="/admin/documents" roles={family.roles} name={family.name} email={family.email}>
+<PortalLayout title="Documents — TCA Portal" current="/admin/documents" roles={family.roles} name={family.name} email={family.email}>
 	{toast && <Toast>{toast}</Toast>}
-	<PageHeader actions={{ "class": "acts" }}><div><h1>Documents & forms</h1></div><RouteTabs slot="tabs" client:load label="Sections" tabs={[{ href: '/admin/documents', label: 'Documents', current: tab === 'documents' }, { href: '/admin/documents?tab=forms', label: 'Forms', current: tab === 'forms' }]} /><Fragment slot="actions">{tab === 'documents' ? <a class="btn btn-p btn-sm" href="/admin/documents?sheet=upload">Upload document</a> : <a class="btn btn-p btn-sm" href="/admin/documents?tab=forms&sheet=form">New form</a>}</Fragment></PageHeader>
+	<PageHeader actions={{ "class": "acts" }}><div><h1>Documents</h1></div><RouteTabs slot="tabs" client:load label="Documents" tabs={[{ href: '/staff/documents', label: 'Handbooks & policies', current: false }, { href: '/admin/documents', label: 'Files', current: tab === 'documents' }, { href: '/admin/documents?tab=forms', label: 'Forms', current: tab === 'forms' }]} /><Fragment slot="actions">{tab === 'documents' ? <a class="btn btn-p btn-sm" href="/admin/documents?sheet=upload">Upload document</a> : <a class="btn btn-p btn-sm" href="/admin/documents?tab=forms&sheet=form">New form</a>}</Fragment></PageHeader>
 	<DocumentsTable view={page} />
 	<FormsTable view={page} />
 	<DocumentSheet slot="overlay" view={page} />

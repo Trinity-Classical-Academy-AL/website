@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { resolve, extname } from 'node:path';
 import { chromium } from 'playwright';
-import { db, listSeries, listTourSlotSummary, TOUR_NOTE, chicagoToday, bookingWindowEnd } from '@tca/school';
+import { db, listSeries, listTourSlotSummary, TOUR_NOTE, chicagoToday, bookingWindowEnd, slotStarted } from '@tca/school';
 import { handleAdmissionsRequest } from '../../src/lib/admissions/http.ts';
 
 const base = process.env.PORTAL_E2E_URL || 'http://127.0.0.1:4323';
@@ -90,8 +90,9 @@ try {
 	await sheet.getByRole('button', { name: 'Save', exact: true }).click();
 	await page.waitForURL(url => url.searchParams.has('saved'));
 	assert.equal((await listSeries()).find(s => s.id === rule.id).bookingWindowDays, 92);
-	// Skip one date from its sheet; families can no longer book it.
-	const [occurrence] = (await listTourSlotSummary()).filter(s => s.seriesId === rule.id).sort((a, b) => a.date.localeCompare(b.date));
+	// Skip one date from its sheet; families can no longer book it. Use the first date that hasn't
+	// started (on a Wednesday or Thursday afternoon, today's 8:10 time already has, and can't be booked).
+	const [occurrence] = (await listTourSlotSummary()).filter(s => s.seriesId === rule.id && !slotStarted(s.date, s.start)).sort((a, b) => a.date.localeCompare(b.date));
 	const skipped = occurrence.date;
 	await page.goto(`${base}${month}&item=${encodeURIComponent(`tour:${occurrence.id}`)}`, { waitUntil: 'networkidle' });
 	// Delete → This date skips just this one (Google Calendar style).

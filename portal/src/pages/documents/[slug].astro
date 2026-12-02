@@ -1,0 +1,49 @@
+---
+import PageHeader from '../../components/ui/PageHeader.astro';
+import PortalLayout from '../../layouts/PortalLayout.astro';
+import DocText from '../../components/pages/docs/DocText.astro';
+import { formatChicago, publishedDoc } from '@tca/school';
+
+/**
+ * A published document as readers see it: one continuous numbered text with contents,
+ * ready to print or save as PDF. Staff documents are for staff and admins only.
+ */
+export const prerender = false;
+const family = Astro.locals.family;
+if (!family) return Astro.redirect('/');
+const roles = (Astro.locals.roles ?? family.roles) as string[];
+const found = await publishedDoc(String(Astro.params.slug ?? ''));
+const staff = roles.includes('staff') || roles.includes('admin');
+if (!found || (found.doc.audience === 'staff' && !staff)) return new Response(null, { status: 404 });
+const { doc, version, sections } = found;
+---
+<PortalLayout title={`${doc.title} — TCA Portal`} current="/documents" roles={family.roles} name={family.name} email={family.email}>
+	<PageHeader>
+		<div><a class="back" href={doc.audience === 'staff' ? '/staff/documents' : '/documents'}>Documents</a><h1>{doc.title}</h1></div>
+		<Fragment slot="actions">
+			{staff && <a class="btn btn-s btn-sm" href={`/staff/documents/${doc.slug}`}>Review</a>}
+			<button type="button" class="btn btn-s btn-sm" onclick="window.print()">Print or save PDF</button>
+		</Fragment>
+	</PageHeader>
+	<div class="sd-read sd-scope">
+		<DocText title={doc.title} meta={[version.label, `Version ${version.number}`, `Published ${formatChicago(version.publishedAt, false)}`].filter(Boolean)} sections={sections} />
+	</div>
+</PortalLayout>
+<script>
+	// Contents links scroll within the copy they're in (the phone copy's ids are renamed).
+	function bindJumps() {
+		for (const root of document.querySelectorAll<HTMLElement>('.sd-read')) {
+			if (root.dataset.sdBound) continue;
+			root.dataset.sdBound = 'true';
+			root.addEventListener('click', (event) => {
+				const link = (event.target as HTMLElement).closest<HTMLAnchorElement>('[data-sd-jump]');
+				const target = link && root.querySelector<HTMLElement>(`[data-sd-anchor="${CSS.escape(link.dataset.sdJump ?? '')}"]`);
+				if (!link || !target) return;
+				event.preventDefault();
+				target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+			});
+		}
+	}
+	bindJumps();
+	document.addEventListener('astro:page-load', bindJumps);
+</script>

@@ -47,6 +47,16 @@ const replyLink = (row: DirectoryFamily, followUp = false) => {
 		: `Hi ${first(row.name)},\n\nThank you for reaching out to Trinity Classical Academy. \n\n`;
 	return `mailto:${encodeURIComponent(row.emails[0])}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 };
+/**
+ * Staff can start a tour for a prospective family with none to change: no request,
+ * proposed time, upcoming booking or upcoming cancelled tour (those open on the
+ * tour sheet as they are). A past tour or an email-only family counts as none.
+ */
+export const canProposeTour = (row: DirectoryFamily) => row.stage !== 'enrolled' && !row.account?.tourId;
+/** Opens the tour sheet on this page (?tour=1): a new tour when the family has none. */
+const proposeTour: StepAction = { kind: 'link', label: 'Propose a tour time', href: '?tour=1' };
+/** The step's own button already opens a new tour: the page needn't offer it again. */
+export const stepProposesTour = (step: NextStep | null) => [step?.primary, step?.secondary].some((action) => action === proposeTour);
 const openApp = (apps: Application[]) => apps.filter((app) => app.status !== 'declined' && app.status !== 'withdrawn').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
 
 /**
@@ -141,6 +151,13 @@ export function nextStep(row: DirectoryFamily, interview: { date: string; when: 
 		};
 	}
 
+	// A booking whose day has passed: they toured. Another visit starts a new tour.
+	if (row.tour.startsWith('Booked') && row.account?.tourDate && row.account.tourDate < today && canProposeTour(row)) return {
+		key: 'none', tone: 'done', title: `Toured ${row.tour.replace(/^Booked\s*/, '')}`,
+		detail: 'If they’d like to visit again, propose another time.',
+		secondary: proposeTour,
+	};
+
 	if (row.tour.startsWith('Booked')) return {
 		key: 'waiting', tone: 'wait', title: row.tour === 'Booked' ? 'Tour booked' : `Tour booked: ${row.tour.replace(/^Booked\s*/, '')}`,
 		...(row.account?.tourId
@@ -165,6 +182,8 @@ export function nextStep(row: DirectoryFamily, interview: { date: string; when: 
 		secondary: { kind: 'post', label: 'Mark followed up', action: 'contacted', fields: { id: last.id } },
 	};
 
-	if (row.stage === 'updates') return { key: 'none', tone: 'done', title: 'On the updates list', detail: 'Nothing to do. They get school updates by email.' };
-	return { key: 'none', tone: 'done', title: 'Nothing to do right now', detail: 'They’ll show here again when they reach out, book a tour or apply.' };
+	// Nothing waits on the office, but staff can still invite them to tour.
+	const invite = canProposeTour(row) ? { secondary: proposeTour } : {};
+	if (row.stage === 'updates') return { key: 'none', tone: 'done', title: 'On the updates list', detail: 'Nothing to do. They get school updates by email.', ...invite };
+	return { key: 'none', tone: 'done', title: 'Nothing to do right now', detail: 'They’ll show here again when they reach out, book a tour or apply.', ...invite };
 }

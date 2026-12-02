@@ -77,7 +77,9 @@ export async function listFamilyAccounts() {
 			r.id as request_id, r.status as request_status, r.proposed_date::text as proposed_date, r.proposed_start, r.proposed_end,
 			t.id as tour_id, t.status as tour_status, t.day::text as tour_day, t.start_time as tour_start, t.end_time as tour_end,
 			exists (select 1 from enrollments e join children c on c.id = e.child_id where c.family_id = f.id and e.status = 'enrolled'
-				and e.school_year >= school_year_of((now() at time zone 'America/Chicago')::date)) as enrolled
+				and e.school_year >= school_year_of((now() at time zone 'America/Chicago')::date)) as enrolled,
+			(f.password_hash <> '' or f.google_sub is not null or f.email_verified_at is not null or f.last_sign_in_at is not null
+				or exists (select 1 from family_emails e where e.family_id = f.id and (e.verified_at is not null or e.password_hash is not null or e.google_sub is not null))) as claimed
 		from families f
 		left join lateral (
 			select h.id, s.slot_date, s.start_time, s.end_time
@@ -118,6 +120,8 @@ export async function listFamilyAccounts() {
 			tourId: row.tour_id ? String(row.tour_id) : null,
 			/** Has a child enrolled for this school year or later. */
 			enrolled: Boolean(row.enrolled),
+			/** Someone has signed up or in. False for a record staff started (a tour for an email-only family, an import). */
+			claimed: Boolean(row.claimed),
 		};
 	});
 }

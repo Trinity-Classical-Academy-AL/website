@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { db, dbReady, type Sql } from '../db.ts';
 import { fieldErrorMessage } from '../result.ts';
 import { sendEmail, notifyStaff } from '../email.ts';
-import { routeEmail } from '../accounts.ts';
+import { NOTIFICATION_CATEGORIES, routeEmail } from '../accounts.ts';
 import { cleanGrades, clip } from '../contact-input.ts';
 import { formatTourWhen } from './model.ts';
 import { slotStarted } from '../time.ts';
@@ -142,11 +142,8 @@ export async function replyToTourRequest(input: {
 	message: string;
 }): Promise<Result<{}, { fields?: SlotFields }>> {
 	await dbReady();
-	const fields: SlotFields = {};
-	if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) fields.date = 'Enter a date.';
-	if (!/^\d{2}:\d{2}$/.test(input.start) || !/^\d{2}:\d{2}$/.test(input.end) || input.start >= input.end) fields.end = 'End must be after start.';
-	else if (!fields.date && slotStarted(input.date, input.start)) fields.date = 'That time has already passed. Choose a later one.';
-	if (Object.keys(fields).length) return { ok: false, error: fieldErrorMessage(fields, { plural: true }), fields };
+	const invalid = checkTourTime(input);
+	if (invalid) return invalid;
 	const message = input.message.trim().slice(0, 1000);
 	const gone = { ok: false as const, error: 'That request is no longer open.' };
 	const saved = await db().begin(async (tx) => {
@@ -173,12 +170,104 @@ export async function replyToTourRequest(input: {
 		return { ok: true as const, hold };
 	}).catch((error) => { if (error instanceof Rollback) return error.result; throw error; });
 	if (!saved.ok) return saved;
-	const { hold } = saved;
+	await emailTourTime(saved.hold, { ...input, message });
+	return { ok: true };
+}
+
+type TourTimeInput = { date: string; start: string; end: string; mode: 'confirmed' | 'proposed'; message: string };
+
+/** The time staff typed: a real date, end after start, not already started. */
+function checkTourTime(input: TourTimeInput): { ok: false; error: string; fields: SlotFields } | null {
+	const fields: SlotFields = {};
+	if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date)) fields.date = 'Enter a date.';
+	if (!/^\d{2}:\d{2}$/.test(input.start) || !/^\d{2}:\d{2}$/.test(input.end) || input.start >= input.end) fields.end = 'End must be after start.';
+	else if (!fields.date && slotStarted(input.date, input.start)) fields.date = 'That time has already passed. Choose a later one.';
+	return Object.keys(fields).length ? { ok: false, error: fieldErrorMessage(fields, { plural: true }), fields } : null;
+}
+
+/** One family email per staff answer: the time to accept (tour.proposed) or the confirmation (tour.confirmed). */
+async function emailTourTime(hold: Record<string, unknown>, input: TourTimeInput) {
 	const inbox = await routeEmail(String(hold.family_id), 'tours', String(hold.email));
 	const when = formatTourWhen(input.date, input.start, input.end);
-	if (input.mode === 'proposed') await sendTemplate('tour.proposed', inbox, { name: String(hold.family_name), when, message, link: `${portalOrigin()}/tour` });
-	else await sendTemplate('tour.confirmed', inbox, { name: String(hold.family_name), when, message, campus: CAMPUS });
-	return { ok: true };
+	if (input.mode === 'proposed') await sendTemplate('tour.proposed', inbox, { name: String(hold.family_name), when, message: input.message, link: `${portalOrigin()}/tour` });
+	else await sendTemplate('tour.confirmed', inbox, { name: String(hold.family_name), when, message: input.message, campus: CAMPUS });
+}
+
+/**
+ * Staff start a tour for a prospective family that has none: propose a time or
+ * book it, as if the family had asked (replyToTourRequest). A family known only
+ * by an email (an inquiry or an updates sign-up) gets a portal record for that
+ * email, with no password: signing in with it later (they're sent to /tour)
+ * claims the record and shows the tour. One family email, one activity note.
+ * Returns the family's id (new for an email-only family: its Families key changes to it).
+ * A family that already has a tour gets `existing` (its id) and nothing changes.
+ */
+export async function startStaffTour(input: TourTimeInput & {
+	/** A portal family; else `email` (and `name`, `phone`) start one. */
+	familyId?: string; email?: string; name?: string; phone?: string;
+	by: string;
+}): Promise<Result<{ familyId: string }, { fields?: SlotFields; existing?: string; familyId?: string }>> {
+	await dbReady();
+	const invalid = checkTourTime(input);
+	if (invalid) return invalid;
+	const message = input.message.trim().slice(0, 1000);
+	const email = (input.email ?? '').trim().toLowerCase();
+	if (!input.familyId && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, error: 'That family has no email to send the tour to.' };
+	if (input.familyId && !/^[0-9a-f-]{36}$/i.test(input.familyId)) return { ok: false, error: 'That family is gone.' };
+	const holdId = randomUUID();
+	const saved = await db().begin(async (tx) => {
+		const sql = tx as unknown as Sql;
+		// Same lock order as replyToTourRequest: the time, then the family.
+		await sql`select pg_advisory_xact_lock(hashtext(${`tour-time:${input.date}:${input.start}:${input.end}`}))`;
+		let familyId = input.familyId ?? '';
+		if (!familyId) {
+			// Two starts for one email at once make one family.
+			await sql`select pg_advisory_xact_lock(hashtext(${'family-email:' + email}))`;
+			const [found] = await sql`select coalesce(f.merged_into_id, f.id) as id from families f
+				where f.id = coalesce((select family_id from family_emails where email = ${email}), (select id from families where lower(email) = ${email} limit 1))`;
+			familyId = found ? String(found.id) : '';
+		}
+		await sql`select pg_advisory_xact_lock(hashtext(${'family:' + (familyId || email)}))`;
+		let family: Record<string, unknown> | undefined;
+		if (familyId) [family] = await sql`select id, coalesce(nullif(household_name, ''), name) as name, email, phone, roles from families where id = ${familyId} and merged_into_id is null`;
+		if (!family && input.familyId) return { ok: false as const, error: 'That family is gone.' };
+		if (family && (family.roles as string[]).includes('guardian')) return { ok: false as const, error: 'They’re already enrolled.' };
+		if (family) {
+			// One tour at a time: a request, a proposed time or an upcoming booking is opened instead.
+			const [active] = await sql`select h.id from tour_holds h left join tour_slots s on s.id = h.slot_id
+				where h.family_id = ${familyId} and h.status <> 'cancelled' and coalesce(s.slot_type, 'tour') in ('tour', 'private_tour')
+					and (h.kind = 'other' or s.slot_date >= ${chicagoToday()}::date)
+				order by h.created_at desc limit 1`;
+			if (active) return { ok: false as const, error: 'They already have a tour. It’s open here to change.', existing: String(active.id), familyId };
+		} else {
+			familyId = randomUUID();
+			const name = clip(input.name ?? '', 160);
+			const [first, ...rest] = name.split(/\s+/);
+			await sql`insert into families (id, name, first_name, last_name, email, phone, password_hash, roles)
+				values (${familyId}, ${name}, ${first ?? ''}, ${rest.join(' ')}, ${email}, ${clip(input.phone ?? '', 40)}, ${''}, ${['prospect']})`;
+			await sql`insert into family_emails (id, family_id, email, is_primary) values (${randomUUID()}, ${familyId}, ${email}, true)`;
+			await sql`insert into notification_routes (family_id, category, email, is_default)
+				select ${familyId}::uuid, category, ${email}, true from unnest(${[...NOTIFICATION_CATEGORIES]}::text[]) as category on conflict do nothing`;
+			family = { id: familyId, name, email, phone: clip(input.phone ?? '', 40) };
+		}
+		const hold = { id: holdId, family_id: familyId, family_name: String(family.name || input.name || family.email), email: String(family.email || email), phone: String(family.phone ?? ''), head_count: 1, grades: [], note: '' };
+		if (input.mode === 'proposed') {
+			await sql`insert into tour_holds (id, family_id, kind, status, family_name, email, phone, proposed_date, proposed_start, proposed_end, reply_message)
+				values (${holdId}, ${familyId}, 'other', 'proposed', ${hold.family_name}, ${hold.email}, ${hold.phone}, ${input.date}::date, ${input.start}, ${input.end}, ${message})`;
+		} else {
+			await sql`insert into tour_holds (id, family_id, kind, status, family_name, email, phone)
+				values (${holdId}, ${familyId}, 'other', 'contacted', ${hold.family_name}, ${hold.email}, ${hold.phone})`;
+			const confirmed = await confirmRequestedTime(sql, { id: holdId, party: requestParty(hold), date: input.date, start: input.start, end: input.end, message });
+			if (!confirmed.ok) throw new Rollback(confirmed);
+		}
+		const when = formatTourWhen(input.date, input.start, input.end);
+		await sql`insert into family_activity (id, family_id, by, kind, note) values (${randomUUID()}, ${familyId}, ${input.by}, 'note',
+			${input.mode === 'proposed' ? `Proposed a tour: ${when}. Emailed them to accept it.` : `Booked a tour: ${when}. Emailed them the confirmation.`})`;
+		return { ok: true as const, hold };
+	}).catch((error) => { if (error instanceof Rollback) return error.result; throw error; });
+	if (!saved.ok) return saved;
+	await emailTourTime(saved.hold, { ...input, message });
+	return { ok: true, familyId: saved.hold.family_id };
 }
 
 export async function declineTourRequest(id: string): Promise<boolean> {

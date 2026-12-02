@@ -4,13 +4,17 @@ import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import postgres from 'postgres';
-import { db, dbReady, chicagoToday, slotStarted, addTourSlot, deleteTourSlot, familyTourView, saveSlotBooking, listAdminTours, listTourSlotSummary,
+import { db, dbReady, chicagoToday, addTourSlot, deleteTourSlot, familyTourView, saveSlotBooking, listAdminTours, listTourSlotSummary,
 	listSeries, saveSeries, skipSeriesDate, deleteSeries, materializeSeriesOccurrences, listSeriesOccurrences, nextSeriesDates, bookingWindowEnd, replyToTourRequest, acceptProposedHold, TOUR_NOTE, websiteTourSlots, startedBy } from '@tca/school';
 import { handleAdmissionsRequest } from '../src/lib/admissions/http.ts';
 
 const dbtest = (name, fn) => test(name, { skip: !process.env.DATABASE_URL }, fn);
 const addDays = (value, days) => { const d = new Date(value + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
 const today = chicagoToday();
+// Booking refuses times that have already started, so tests that book an
+// occurrence start their series tomorrow: today's early-morning times may
+// already be past, depending on when the suite runs.
+const tomorrow = addDays(today, 1);
 async function fixtures(t) {
 	await dbReady();
 	const families = [randomUUID(), randomUUID(), randomUUID()];
@@ -70,13 +74,8 @@ dbtest('a skipped occurrence never returns through any list; restore regenerates
 	assert.ok((await occurrences(rule.id)).some(s => s.date === slot.date));
 });
 
-// Bookings refuse a time that has already started (Chicago clock). Rules that begin today
-// at 04:10 would hand these tests a started occurrence on a Wednesday or Thursday, so the
-// tests that book start their rule tomorrow, or book the first occurrence not yet started.
-const notStarted = list => list.filter(s => !slotStarted(s.date, s.start));
-
 dbtest('edits update only unbooked future occurrences, preserving booked dates and past rows', async t => {
-	const f = await fixtures(t), rule = await f.rule({ startsOn: addDays(today, 1) });
+	const f = await fixtures(t), rule = await f.rule({ startsOn: tomorrow });
 	const [booked, unbooked] = await occurrences(rule.id);
 	assert.ok((await f.book(booked.id, undefined, 4)).ok);
 	const pastId = randomUUID();
@@ -112,7 +111,7 @@ dbtest('editing a fully materialized series does not recreate past dates at the 
 });
 
 dbtest('skip cancels booked holds; deleting a rule cancels future bookings and keeps the past', async t => {
-	const f = await fixtures(t), rule = await f.rule({ startsOn: addDays(today, 1) });
+	const f = await fixtures(t), rule = await f.rule({ startsOn: tomorrow });
 	const [first, second] = await occurrences(rule.id);
 	assert.ok((await f.book(first.id)).ok);
 	assert.ok((await skipSeriesDate(rule.id, first.date)).ok);
@@ -190,17 +189,15 @@ dbtest('public API returns the rule summary and only the next three open publish
 		await db()`update schedule_series set published = true where id = any(${oldRules.map(s => s.id)}::uuid[])`;
 	});
 	// Not 8:10: the seeded Wed/Thu 8:10 schedule (from 2026-12-02) would own those dates.
-	const rule = await f.rule({ start: '08:20', end: '09:10' });
-	await f.rule({ start: '08:21', end: '09:11', weekdays: [5] });
-	await f.rule({ start: '08:22', end: '09:12', weekdays: [1], published: false });
-	const [full] = notStarted(await occurrences(rule.id)); assert.ok((await f.book(full.id)).ok);
+	const rule = await f.rule({ start: '08:20', end: '09:10', startsOn: tomorrow });
+	await f.rule({ start: '08:21', end: '09:11', weekdays: [5], startsOn: tomorrow });
+	await f.rule({ start: '08:22', end: '09:12', weekdays: [1], published: false, startsOn: tomorrow });
+	const [full] = await occurrences(rule.id); assert.ok((await f.book(full.id)).ok);
 	await f.slot({ date: addDays(today, -1) });
-	// Tomorrow just after midnight: open and ahead of every rule time but (maybe) today's.
-	const oneOff = await f.slot({ date: addDays(today, 1), start: '00:01', end: '00:31' });
-	// Today at midnight has always started: never offered, though its date is today.
+	const oneOff = await f.slot({ date: tomorrow });
+	await f.slot({ date: tomorrow, start: '03:01', end: '03:31', published: false });
+	// Today at midnight has always started: offered neither on the website nor on /tour, though its date is today.
 	const started = await f.slot({ date: today, start: '00:00', end: '00:30' });
-	await f.slot({ date: today, start: '03:01', end: '03:31', published: false });
-	// The family /tour page doesn't offer it either (booking it would be refused).
 	const familySlots = (await familyTourView(f.families[1])).slots;
 	assert.ok(familySlots.some(s => s.id === oneOff.id) && !familySlots.some(s => s.id === started.id));
 	const response = await handleAdmissionsRequest(new Request('http://localhost/api/tour-slots'));
@@ -208,11 +205,11 @@ dbtest('public API returns the rule summary and only the next three open publish
 	const body = await response.json();
 	assert.deepEqual(body.summary, { when: 'Wednesdays & Thursdays & Fridays', time: '8:20 to 9:10 AM', note: TOUR_NOTE });
 	assert.equal(body.slots.length, 3); assert.ok(body.slots.every(s => s.open && s.type && s.when));
-	const summaries = await listTourSlotSummary();
-	assert.ok(body.slots.some(s => s.when === summaries.find(x => x.id === oneOff.id).when));
-	assert.ok(!body.slots.some(s => s.when === summaries.find(x => x.id === started.id).when), 'a time that already started is not offered');
+	assert.equal(body.slots[0].when, (await listTourSlotSummary()).find(s => s.id === oneOff.id).when);
 	assert.ok(!body.slots.some(s => s.when === full.when));
-	const expected = summaries.filter(s => s.published && s.date >= today && !startedBy(s.date, s.start, today) && s.taken < s.capacity).slice(0,3).map(s => s.when);
+	const startedWhen = (await listTourSlotSummary()).find(x => x.id === started.id).when;
+	assert.ok(!body.slots.some(s => s.when === startedWhen), 'a time that already started is not offered');
+	const expected = (await listTourSlotSummary()).filter(s => s.published && s.date >= today && !startedBy(s.date, s.start, today) && s.taken < s.capacity).slice(0,3).map(s => s.when);
 	assert.deepEqual(body.slots.map(s => s.when), expected);
 	await db()`update schedule_series set published = false`;
 	assert.equal((await websiteTourSlots()).summary, null);

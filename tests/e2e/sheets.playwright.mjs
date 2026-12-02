@@ -144,7 +144,79 @@ try {
    await db()`delete from tour_slots s where s.slot_type='private_tour' and s.slot_date between '2029-01-01' and '2029-02-28' and not exists (select 1 from tour_holds h where h.slot_id=s.id)`;
   }
  }
-
+ // A prospect with no tour (Michelle's case: "Nothing to do right now"): the office proposes or books one from the card.
+ // Works for a portal family, an email-only inquiry (a portal record is started for its email) and on the full family page.
+ {
+  const stamp=Date.now(), sarah={id:randomUUID(),email:`sarah-${stamp}@example.com`,name:'Sarah Stroupe'}, page3={id:randomUUID(),email:`paige-${stamp}@example.com`,name:'Paige Lund'};
+  const inquiry={id:randomUUID(),email:`ivy-${stamp}@example.com`,name:'Ivy Hart'};
+  for(const row of [sarah,page3]) {
+   await db()`insert into families (id, name, email, phone, password_hash, roles) values (${row.id}, ${row.name}, ${row.email}, '', '', ${['prospect']})`;
+   await db()`insert into family_emails (id, family_id, email, is_primary, verified_at, roles) values (${randomUUID()}, ${row.id}, ${row.email}, true, ${new Date().toISOString()}, ${[]})`;
+  }
+  // Answered a day ago: nothing waits on the office.
+  for(const row of [{...sarah,id:randomUUID()},inquiry]) await db()`insert into inquiries (id, name, email, contact_type, source, status, contacted_at, contacted_by, created_at)
+   values (${row.id}, ${row.name}, ${row.email}, 'inquiry', 'inquiry', 'contacted', ${new Date(stamp-86400000).toISOString()}, 'office@example.com', ${new Date(stamp-2*86400000).toISOString()})`;
+  const emails=[sarah.email,page3.email,inquiry.email];
+  const familyIds=async()=>(await db()`select id from families where lower(email) = any(${emails})`).map(row=>row.id);
+  try {
+   const context=await browser.newContext({viewport:{width:1440,height:1000}});
+   await context.route('**/*',route=>new URL(route.request().url()).origin===base?route.continue():route.abort());
+   await context.addCookies([{name:'tca_family_session',value:seed.cookies.office,url:base}]);
+   const page=await context.newPage(); page.setDefaultTimeout(10000);
+   const sheet=()=>page.locator('.ssheet:visible');
+   const usual=await defaultTourTime();
+   // Portal family, Families sheet: Propose time.
+   await page.goto(`${base}/admin/families?family=${sarah.id}`,{waitUntil:'networkidle'});
+   const card=sheet().locator('.next-step');
+   await card.getByText('Nothing to do right now',{exact:true}).waitFor();
+   assert.equal(await sheet().getByRole('link',{name:'Propose a tour time',exact:true}).count(),1,'offered once: on the card, not again in the Tour row');
+   await card.getByRole('link',{name:'Propose a tour time',exact:true}).click();
+   await page.waitForURL(url=>url.searchParams.get('tour')==='1'&&url.searchParams.get('family')===sarah.id);
+   await sheet().getByText('No tour yet',{exact:true}).waitFor();
+   assert.deepEqual([await sheet().locator('[name=start]').inputValue(),await sheet().locator('[name=end]').inputValue()],[usual.start,usual.end],'starts at the usual tour time');
+   assert.equal(await sheet().getByRole('button',{name:'Decline',exact:true}).count(),0,'nothing to decline');
+   await sheet().getByText(`Propose time emails ${sarah.email} the time to accept in the portal.`,{exact:false}).waitFor();
+   await sheet().locator('[name=date]').fill('2029-03-06');
+   await sheet().getByRole('button',{name:'Propose time',exact:true}).click();
+   await page.getByText('Time proposed. They were emailed it to accept.',{exact:true}).waitFor();
+   await sheet().locator('.next-step').getByText('Tour time proposed: Tuesday, March 6, 2029',{exact:false}).waitFor();
+   await sheet().locator('.next-step').getByRole('link',{name:'Change time',exact:true}).waitFor();
+   const sarahHolds=await db()`select kind, status, proposed_date::text as date, proposed_start from tour_holds where family_id=${sarah.id}`;
+   assert.deepEqual(sarahHolds.map(row=>({...row})),[{kind:'other',status:'proposed',date:'2029-03-06',proposed_start:usual.start}]);
+   // Email-only inquiry, Families sheet: Book it.
+   await page.goto(`${base}/admin/families?family=${inquiry.id}`,{waitUntil:'networkidle'});
+   await sheet().locator('.next-step').getByRole('link',{name:'Propose a tour time',exact:true}).click();
+   await sheet().getByText('(they sign in with this email)',{exact:false}).waitFor();
+   await sheet().locator('[name=date]').fill('2029-03-07');
+   await sheet().getByRole('button',{name:'Book it',exact:true}).click();
+   await page.getByText('Tour booked. They were emailed the confirmation.',{exact:true}).waitFor();
+   await sheet().locator('.next-step').getByText('Tour booked: Wednesday, March 7, 2029',{exact:false}).waitFor();
+   const [ivy]=await db()`select f.id, f.password_hash, h.kind, h.status, s.slot_date::text as date from families f join tour_holds h on h.family_id=f.id join tour_slots s on s.id=h.slot_id where f.email=${inquiry.email}`;
+   assert.deepEqual([ivy.password_hash,ivy.kind,ivy.status,ivy.date],['','slot','confirmed','2029-03-07']);
+   assert.equal(await sheet().getByText('Created a portal account',{exact:true}).count(),0,'a record staff started is not an account until they sign in');
+   // Full family page: the card shows the button too (it used to hide "nothing to do"), and books from the same sheet.
+   await page.goto(`${base}/admin/families/${page3.id}`,{waitUntil:'networkidle'});
+   await page.locator('.next-step:visible').getByRole('link',{name:'Propose a tour time',exact:true}).click();
+   await sheet().getByText('No tour yet',{exact:true}).waitFor();
+   await sheet().locator('[name=date]').fill('2029-03-08');
+   await sheet().getByRole('button',{name:'Propose time',exact:true}).click();
+   await page.getByText('Time proposed. They were emailed it to accept.',{exact:true}).waitFor();
+   await page.locator('.next-step:visible').getByText('Tour time proposed: Thursday, March 8, 2029',{exact:false}).waitFor();
+   // Opening ?tour=1 again shows that tour to change, never a second new one.
+   await page.goto(`${base}/admin/families/${page3.id}?tour=1`,{waitUntil:'networkidle'});
+   await sheet().getByText('We proposed',{exact:true}).waitFor();
+   assert.equal((await db()`select 1 from tour_holds where family_id=${page3.id}`).length,1);
+   await context.close();
+   console.log('propose a tour time: no-tour prospects (account, email-only, full page) checks passed');
+  } finally {
+   const ids=await familyIds();
+   const slots=(await db()`select slot_id from tour_holds where family_id = any(${ids}::uuid[]) and slot_id is not null`).map(row=>row.slot_id);
+   await db()`delete from tour_holds where family_id = any(${ids}::uuid[])`;
+   if(slots.length) await db()`delete from tour_slots where id = any(${slots}::uuid[]) and slot_type='private_tour'`;
+   await db()`delete from inquiries where lower(email) = any(${emails})`;
+   await db()`delete from families where id = any(${ids}::uuid[])`;
+  }
+ }
  // A family already at the school sits in Prospects (the Vaughans' case): Mark as enrolled from their sheet moves them to Enrolled, no email.
  {
   const year=schoolYearOf();

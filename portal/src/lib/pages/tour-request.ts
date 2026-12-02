@@ -1,5 +1,6 @@
-import { declineTourRequest, getTourRequest, replyToTourRequest, staffCancelHold } from '@tca/school';
+import { declineTourRequest, defaultTourTime, getTourRequest, listIncoming, replyToTourRequest, staffCancelHold, startStaffTour, type OpenTourRequest } from '@tca/school';
 import type { ActionOutcome } from '../actions.ts';
+import type { DirectoryFamily } from './families.ts';
 
 /**
  * A family's tour, from any admin page that shows it (Calendar → RSVPs, the
@@ -10,9 +11,22 @@ import type { ActionOutcome } from '../actions.ts';
  *
  * `done(sent)` is where to go after. `draft` keeps what was typed when the server says no.
  */
-type Sent = 'proposed' | 'booked' | 'moved' | 'declined' | 'cancelled';
-export function tourRequestActions(done: (sent: Sent) => string, draft: Record<string, string>) {
+type Sent = 'proposed' | 'booked' | 'moved' | 'declined' | 'cancelled' | 'exists';
+export function tourRequestActions(done: (sent: Sent, familyId?: string) => string, draft: Record<string, string>, by = '') {
 	return {
+		// A family with no tour (the sheet opened as a new tour): start one, proposed or booked.
+		// The family is looked up from its key on the server: a portal family's id, an inquiry's id, or `u:<email>`.
+		'tour-start': async (form: FormData): Promise<ActionOutcome<never>> => {
+			for (const key of ['family', 'date', 'start', 'end', 'message', 'mode']) draft[key] = String(form.get(key) ?? '');
+			const mode = draft.mode === 'confirmed' ? 'confirmed' : 'proposed';
+			const who = await tourFamily(draft.family);
+			if (!who) return { error: 'That family is gone.' };
+			const sent = await startStaffTour({ ...who, date: draft.date, start: draft.start, end: draft.end, mode, message: draft.message, by });
+			// They already have a tour (someone else just started one): the sheet shows it.
+			if (!sent.ok && sent.existing) return { redirect: done('exists', sent.familyId) };
+			// An email-only family now has a portal record: its sheet is found by that id.
+			return sent.ok ? { redirect: done(mode === 'proposed' ? 'proposed' : 'booked', sent.familyId) } : { error: sent.error };
+		},
 		'tour-reply': async (form: FormData): Promise<ActionOutcome<never>> => {
 			for (const key of ['id', 'date', 'start', 'end', 'message', 'mode']) draft[key] = String(form.get(key) ?? '');
 			const mode = draft.mode === 'confirmed' ? 'confirmed' : 'proposed';
@@ -32,11 +46,29 @@ export function tourRequestActions(done: (sent: Sent) => string, draft: Record<s
 	};
 }
 
+/** Who a new tour is for, from a Families key (see DirectoryFamily.key). */
+async function tourFamily(key: string): Promise<{ familyId: string } | { email: string; name: string; phone: string } | null> {
+	if (key.startsWith('u:')) return { email: key.slice(2), name: '', phone: '' };
+	const inquiry = (await listIncoming()).find((row) => row.id === key);
+	if (inquiry) return { email: inquiry.email, name: inquiry.name, phone: inquiry.phone };
+	return /^[0-9a-f-]{36}$/i.test(key) ? { familyId: key } : null;
+}
+
+/** The tour sheet for a family with no tour yet (Propose a tour time): no request, starts at the usual tour time. */
+export type NewTour = Omit<OpenTourRequest, 'state' | 'status'> & { state: 'new'; status: 'new'; familyKey: string };
+export async function newTour(row: DirectoryFamily): Promise<NewTour> {
+	return {
+		id: '', familyKey: row.key, familyId: row.account?.id ?? '', name: row.name || row.emails[0], email: row.emails[0], phone: row.phone,
+		headCount: 1, note: '', otherTime: '', createdAt: '', status: 'new', state: 'new', proposed: null, booked: null, time: await defaultTourTime(),
+	};
+}
+
 const SENT: Record<string, string> = {
 	booked: 'Tour booked. They were emailed the confirmation.',
 	moved: 'Tour moved. They were emailed the new time.',
 	declined: 'Request declined.',
 	cancelled: 'Tour cancelled. No email was sent.',
+	exists: 'They already have a tour. Nothing was sent.',
 };
 export const TOUR_REQUEST_TOASTS = { 'tour-sent': (value: string) => SENT[value] ?? 'Time proposed. They were emailed it to accept.' };
 

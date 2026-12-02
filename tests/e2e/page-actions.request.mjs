@@ -227,3 +227,29 @@ test('tour sheet: admins move or cancel a booked tour; families are turned away'
  assert.equal((await statusOf()).status,'cancelled');
  await rejected(c,path,{csrf:view.csrf,action:'tour-cancel',id:hold},'That tour can’t be cancelled: it has already happened or was cancelled.');
 });
+
+test('propose a tour time: admins start one for a prospect with none (CSRF, duplicates, field errors); families are turned away', async () => {
+ const family={id:randomUUID(),email:`r1-start-${randomUUID()}@example.com`};
+ await db()`insert into families (id, name, email, phone, password_hash, roles) values (${family.id}, 'R1 Start Family', ${family.email}, '', '', ${['prospect']})`;
+ cleanup.push(async()=>{ await db()`delete from families where id=${family.id}`; });
+ const holds=()=>db()`select kind, status, proposed_date::text as date from tour_holds where family_id=${family.id}`;
+ const start={action:'tour-start',family:family.id,mode:'proposed',date:'2028-07-11',start:'08:10',end:'09:00',message:''};
+ // A parent posting it is sent away before anything runs.
+ const parent=client('ada'); const {csrf:parentCsrf}=await parent('/tour');
+ for(const path of ['/admin/families',`/admin/families/${family.id}`]) {
+  const denied=await parent(path,{csrf:parentCsrf,...start}); assert.equal(denied.status,302); assert.match(denied.location,/\/no-access$/);
+ }
+ assert.equal((await holds()).length,0);
+ const c=client(); const path=`/admin/families/${family.id}?tour=1`; const view=await c(path); assert.equal(view.status,200);
+ assert.equal(view.doc.querySelector('.ssheet input[name="action"]').getAttribute('value'),'tour-start');
+ await rejected(c,path,start);
+ // A time that has passed: the sheet stays open with the error (the reply sheet's copy) and what was typed.
+ const past=await rejected(c,path,{csrf:view.csrf,...start,date:'2020-01-01',message:'Kept'},'Fix 1 fields to save.');
+ assert.equal(past.doc.querySelector('.ssheet textarea[name="message"]').textContent,'Kept');
+ assert.equal((await holds()).length,0);
+ await redirect(c,path,{csrf:view.csrf,...start},`/admin/families/${family.id}?tour-sent=proposed`,'Time proposed. They were emailed it to accept.');
+ assert.deepEqual((await holds()).map(row=>({...row})),[{kind:'other',status:'proposed',date:'2028-07-11'}]);
+ // Posted again (a stale tab): their tour opens instead; still one tour.
+ await redirect(c,path,{csrf:view.csrf,...start,mode:'confirmed'},`/admin/families/${family.id}?tour=1&tour-sent=exists`,'They already have a tour. Nothing was sent.');
+ assert.equal((await holds()).length,1);
+});

@@ -54,3 +54,38 @@ test('next step: one clear action per situation', async () => {
 	assert.equal(step(row({ stage: 'updates' })).title, 'On the updates list');
 	assert.equal(step(row({ stage: 'enrolled', inquiries: [inquiry()] })).key, 'none');
 });
+
+test('next step: staff can propose a tour to a prospect with none', async () => {
+	const { nextStep, canProposeTour, stepProposesTour } = await import('../portal/src/lib/next-step.ts');
+	const step = (r) => nextStep(r, null, now, '2026-11-24');
+	const propose = { kind: 'link', label: 'Propose a tour time', href: '?tour=1' };
+
+	// Michelle's case: a portal account, inquiries answered, no tour. Calm, but not a dead end.
+	const quiet = step(row({ stage: 'account', account: { id: 'f1', tourId: null }, inquiries: [inquiry({ status: 'contacted', contactedAt: at(1) })] }));
+	assert.deepEqual([quiet.key, quiet.tone, quiet.title, quiet.primary, quiet.secondary], ['none', 'done', 'Nothing to do right now', undefined, propose]);
+	assert.ok(stepProposesTour(quiet));
+	// Email-only families (an inquiry, or just the updates list) too.
+	assert.deepEqual(step(row({ inquiries: [inquiry({ status: 'contacted', contactedAt: at(1) })] })).secondary, propose);
+	assert.deepEqual(step(row({ stage: 'updates' })).secondary, propose);
+	assert.ok(canProposeTour(row()) && canProposeTour(row({ stage: 'updates' })));
+
+	// A past tour: they toured; another visit is a new tour.
+	const toured = step(row({ stage: 'tour', account: { id: 'f1', tourId: null, tourDate: '2026-11-03' }, tour: 'Booked Tuesday, November 3, 2026, 8:10 AM–9:00 AM' }));
+	assert.deepEqual([toured.key, toured.tone, toured.title, toured.secondary], ['none', 'done', 'Toured Tuesday, November 3, 2026, 8:10 AM–9:00 AM', propose]);
+
+	// Not for enrolled families or a family with a tour to change (it opens that tour instead).
+	assert.equal(canProposeTour(row({ stage: 'enrolled' })), false);
+	assert.equal(step(row({ stage: 'enrolled' })).secondary, undefined);
+	for (const tour of ['Time requested', 'Time proposed: Thursday, December 3, 2026, 9:00 AM–10:00 AM', 'Booked Thursday, December 3, 2026, 8:10 AM–9:00 AM', 'Cancelled: Thursday, December 3, 2026']) {
+		const r = row({ stage: 'account', account: { id: 'f1', tourId: 'h1', tourDate: '2026-12-03' }, tour });
+		assert.equal(canProposeTour(r), false, tour);
+		assert.ok(!stepProposesTour(step(r)), tour);
+	}
+	// Sarah's later state: she booked a published time herself (status new). The card shows it, with Change time.
+	const selfBooked = step(row({ stage: 'tour', account: { id: 'f1', tourId: 'h1', tourDate: '2026-12-08' }, tour: 'Booked Tuesday, December 8, 2026, 8:10 AM–9:00 AM' }));
+	assert.deepEqual([selfBooked.title, selfBooked.primary], ['Tour booked: Tuesday, December 8, 2026, 8:10 AM–9:00 AM', { kind: 'link', label: 'Change time', href: '?tour=1' }]);
+	// Busier states keep their own buttons (the Tour row offers the tour instead).
+	const reply = step(row({ inquiries: [inquiry()] }));
+	assert.equal(reply.key, 'reply');
+	assert.ok(!stepProposesTour(reply) && canProposeTour(row({ inquiries: [inquiry()] })));
+});

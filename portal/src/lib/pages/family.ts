@@ -6,9 +6,9 @@ import {
 	listIncoming, listProspectChildren, listApplications, listGuardians, listSignInEmails, listStudents, listUpdateSignups, markContacted, readHouseholdName, 
 	removeStudent, saveHouseholdName, saveStudent, getTourRequest, enrollmentDraft,
 } from '@tca/school';
-import { TOUR_REQUEST_TOASTS, tourRequestActions } from './tour-request.ts';
+import { TOUR_REQUEST_TOASTS, newTour, tourRequestActions } from './tour-request.ts';
 import { buildDirectory, familyFeed, interviewDates, markEnrolledFrom, nextStepActions } from './families.ts';
-import { nextStep } from '../next-step.ts';
+import { canProposeTour, nextStep } from '../next-step.ts';
 
 /**
  * Full family page for any family with a portal account, prospect or enrolled.
@@ -26,7 +26,7 @@ export async function loadFamily(Astro: AstroGlobal, family: NonNullable<AstroGl
 	const tourDraft: Record<string, string> = {};
 	const actionResult = await runActions(Astro, {
 		...nextStepActions(Astro, by),
-		...tourRequestActions((sent) => `${self}?tour-sent=${sent}`, tourDraft),
+		...tourRequestActions((sent) => `${self}?${sent === 'exists' ? 'tour=1&' : ''}tour-sent=${sent}`, tourDraft, by),
 		student: async (form) => redirectOnSuccess(await saveStudent({
 			familyId: subject.id, id: String(form.get('id') ?? '') || undefined,
 			name: `${String(form.get('first') ?? '')} ${String(form.get('last') ?? '')}`.trim(), grade: String(form.get('grade') ?? ''), teacher: String(form.get('teacher') ?? ''),
@@ -76,7 +76,8 @@ export async function loadFamily(Astro: AstroGlobal, family: NonNullable<AstroGl
 	const feed = directory ? await familyFeed(directory) : [];
 	const step = directory ? nextStep(directory, (await interviewDates()).get(subject.id) ?? null) : null;
 	const tourId = Astro.url.searchParams.get('tour') === '1' ? directory?.account?.tourId : null;
-	const tourRequest = tourId ? await getTourRequest(tourId) : null;
+	const tourRequest = tourId ? await getTourRequest(tourId)
+		: Astro.url.searchParams.get('tour') === '1' && directory && canProposeTour(directory) ? await newTour(directory) : null;
 
 	const grades = ['K', '1', '2', '3', '4', '5', '6', '7', '8'];
 	const sheet = Astro.url.searchParams.get('sheet');

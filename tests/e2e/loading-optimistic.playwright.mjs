@@ -134,7 +134,7 @@ try {
    const skeleton=visible('[data-skeleton]');assert.ok(await skeleton.locator('.skeleton-shape').count()>=cells);assert.equal(await skeleton.locator('.skeleton-rule').count(),rows);
    await capture(page,'page-skeleton',width);
    await page.emulateMedia({reducedMotion:'reduce'});assert.equal(await skeleton.locator('.skeleton-shape').first().evaluate(el=>getComputedStyle(el,'::after').animationName),'none');await page.emulateMedia({reducedMotion:'no-preference'});
-   nav.release();await page.waitForURL(/r4=slow/);await page.waitForFunction(()=>!document.querySelector('.portal-loading'));await visible('h1').getByText('Documents & forms',{exact:true}).waitFor();
+   nav.release();await page.waitForURL(/r4=slow/);await page.waitForFunction(()=>!document.querySelector('.portal-loading'));await visible('h1').getByText('Documents',{exact:true}).waitFor();
   } finally {await nav.close();}
   // Sheet GETs fetch into a temporary sheet, then replace fields with the real form.
   const sheet=await gate(page,'/admin/documents','GET');

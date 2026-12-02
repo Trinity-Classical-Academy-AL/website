@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { parseHTML } from 'linkedom';
-import { db, dbReady, guardianForms, listAdminForms, getBannerDocument, writeSetting } from '@tca/school';
+import { db, dbReady, guardianForms, listAdminForms, getBannerDocument, writeSetting, schoolYearOf } from '@tca/school';
 const base = process.env.PORTAL_E2E_URL || 'http://127.0.0.1:4441';
 assert.match(base, /^http:\/\/(127\.0\.0\.1|localhost):\d+$/);
 const seed = JSON.parse(readFileSync('/tmp/tca-e2e-seed.json', 'utf8'));
@@ -133,7 +133,14 @@ test('remaining admin pages: inquiries, family page (was prospects) and form tra
  const path=`/admin/families/${seed.pat.id}`;
  const old=await c(`/admin/prospects/${seed.pat.id}`); assert.equal(old.status,301); assert.equal(old.location,path);
  await rejected(c,path,{});
- const enrolled=await c(path+'?enrolled=1');assert.ok(enrolled.text.includes('is enrolled. Add students below.'));
+ const enrolled=await c(path+'?enrolled=1');assert.ok(enrolled.text.includes('Marked enrolled. No email was sent.'));
+ // Mark as enrolled: CSRF first, then the form's own checks; nothing is written on an error.
+ await rejected(c,path+'?enroll=1',{action:'mark-enrolled',family:seed.pat.id,year:'2001–02'});
+ await rejected(c,path+'?enroll=1',{csrf,action:'mark-enrolled',family:seed.pat.id,year:'2001–02','new-name':'R1 Kid','new-grade':'3'},'Choose a school year.');
+ await rejected(c,'/admin/families?family='+seed.pat.id+'&enroll=1',{csrf,action:'mark-enrolled',family:seed.pat.id,year:schoolYearOf()},'Check at least one child, or add one.');
+ // Families and guardians never reach it: /admin is admin-only, and nothing changes.
+ for(const role of ['pat','ada']){const other=client(role);const res=await other('/admin/families?family='+seed.pat.id+'&enroll=1',{csrf,action:'mark-enrolled',family:seed.pat.id,'new-name':'R1 Kid','new-grade':'3'});assert.equal(res.status,302,role);assert.equal(res.location,'/no-access',role);}
+ assert.equal((await db()`select count(*)::int as n from children where family_id=${seed.pat.id}`)[0].n,0,'no child written');
  await redirect(c,path,{csrf,action:'note',family:seed.pat.id,note:'R1 note'},path);
  cleanup.push(()=>db()`delete from family_activity where family_id=${seed.pat.id} and kind='note' and note='R1 note'`);
  assert.equal((await db()`select id from family_activity where family_id=${seed.pat.id} and kind='note' and note='R1 note'`).length,1);

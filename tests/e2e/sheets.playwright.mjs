@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { chromium } from 'playwright';
-import { db, defaultTourTime, listSeries, listTourSlotSummary } from '@tca/school';
+import { db, defaultTourTime, listSeries, listTourSlotSummary, schoolYearOf } from '@tca/school';
 const base = process.env.PORTAL_E2E_URL || 'http://127.0.0.1:4323';
 const seed = JSON.parse(readFileSync('/tmp/tca-e2e-seed.json', 'utf8'));
 const rule = (await listSeries())[0], slot = (await listTourSlotSummary()).find(s => !s.seriesId);
@@ -142,6 +142,51 @@ try {
    await db()`delete from family_emails where family_id in (${megan.id}, ${other.id})`;
    await db()`delete from families where id in (${megan.id}, ${other.id})`;
    await db()`delete from tour_slots s where s.slot_type='private_tour' and s.slot_date between '2029-01-01' and '2029-02-28' and not exists (select 1 from tour_holds h where h.slot_id=s.id)`;
+  }
+ }
+
+ // A family already at the school sits in Prospects (the Vaughans' case): Mark as enrolled from their sheet moves them to Enrolled, no email.
+ {
+  const year=schoolYearOf();
+  const fam={id:randomUUID(),email:`vaughan-${Date.now()}@example.com`,name:'Casey Vaughan-E2E'}, older=randomUUID(), younger=randomUUID(), app=randomUUID();
+  await db()`insert into families (id, name, email, phone, password_hash, roles) values (${fam.id}, ${fam.name}, ${fam.email}, '', '', ${['prospect']})`;
+  await db()`insert into family_emails (id, family_id, email, is_primary, roles) values (${randomUUID()}, ${fam.id}, ${fam.email}, true, ${[]})`;
+  await db()`insert into children (id, family_id, kind, name, grade, school_year, position) values (${older}, ${fam.id}, 'prospective', 'Avery Vaughan-E2E', 'Rising 6th', ${year}, 0), (${younger}, ${fam.id}, 'prospective', 'Blake Vaughan-E2E', 'Rising 2nd', ${year}, 1)`;
+  await db()`insert into applications (id, family_id, email, name, school_year, status, status_by_staff, students, source) values (${app}, ${fam.id}, ${fam.email}, ${fam.name}, ${year}, 'accepted', true,
+   ${db().json([{name:'Avery Vaughan-E2E',grade:'Rising 6th',currentSchool:'',childId:older,schoolYear:year},{name:'Blake Vaughan-E2E',grade:'Rising 2nd',currentSchool:'',childId:younger,schoolYear:year}])}, 'formaloo')`;
+  const context=await browser.newContext({viewport:{width:1440,height:1000}});
+  try {
+   await context.route('**/*',route=>new URL(route.request().url()).origin===base?route.continue():route.abort());
+   await context.addCookies([{name:'tca_family_session',value:seed.cookies.office,url:base}]);
+   const page=await context.newPage(); page.setDefaultTimeout(10000);
+   const sheet=()=>page.locator('.ssheet:visible');
+   const emailsBefore=(await db()`select count(*)::int as n from email_log where recipient=${fam.email}`)[0].n;
+   await page.goto(`${base}/admin/families?tab=prospects&q=Vaughan-E2E&family=${fam.id}`,{waitUntil:'networkidle'});
+   assert.equal(await page.locator('main tr').filter({hasText:fam.name,visible:true}).count(),1,'listed under Prospects');
+   // The accepted step's main button is Mark as enrolled now (Resend the link is the email one).
+   await sheet().locator('.next-step').getByRole('link',{name:'Mark as enrolled',exact:true}).waitFor();
+   await sheet().locator('dd').getByRole('link',{name:'Mark as enrolled',exact:true}).click();
+   await page.waitForURL(url=>url.searchParams.get('enroll')==='1'&&url.searchParams.get('family')===fam.id);
+   await sheet().getByText('No email is sent to the family.',{exact:true}).waitFor();
+   assert.equal(await sheet().locator('[name=year]').inputValue(),year);
+   assert.deepEqual(await sheet().locator('input[name=child]').evaluateAll(nodes=>nodes.map(node=>node.checked)),[true,true]);
+   assert.equal(await sheet().locator(`[name="grade-${older}"]`).inputValue(),'6');
+   assert.equal(await sheet().locator(`[name="grade-${younger}"]`).inputValue(),'2');
+   await sheet().getByRole('button',{name:'Mark as enrolled',exact:true}).click();
+   await page.getByText('Marked enrolled. No email was sent.',{exact:true}).waitFor();
+   await page.waitForURL(url=>url.searchParams.get('tab')==='enrolled'&&url.searchParams.get('family')===fam.id);
+   assert.equal(await page.locator('main tr').filter({hasText:fam.name,visible:true}).count(),1,'listed under Enrolled');
+   await sheet().locator('.badge',{hasText:'Enrolled'}).first().waitFor();
+   await page.goto(`${base}/admin/families?tab=prospects&q=Vaughan-E2E`,{waitUntil:'networkidle'});
+   assert.equal(await page.locator('main tr').filter({hasText:fam.name,visible:true}).count(),0,'gone from Prospects');
+   const rows=await db()`select e.status, e.grade, c.kind from enrollments e join children c on c.id=e.child_id where c.family_id=${fam.id} order by c.position`;
+   assert.deepEqual(rows.map(row=>[row.status,row.grade,row.kind]),[['enrolled','6','student'],['enrolled','2','student']]);
+   assert.equal((await db()`select count(*)::int as n from email_log where recipient=${fam.email}`)[0].n,emailsBefore,'no email to the family');
+   console.log('mark as enrolled: prospect sheet to Enrolled tab checks passed');
+  } finally {
+   await context.close();
+   await db()`delete from applications where id=${app}`;
+   await db()`delete from families where id=${fam.id}`;
   }
  }
  for(const width of [1440,390]) {

@@ -75,7 +75,9 @@ export async function listFamilyAccounts() {
 			coalesce((select array_agg(s.name order by s.name) from (select id, family_id, name, grade, teacher from children where kind = 'student') s where s.family_id = f.id), '{}') as students,
 			b.slot_date::text as slot_date, b.start_time, b.end_time, b.id as booking_id,
 			r.id as request_id, r.status as request_status, r.proposed_date::text as proposed_date, r.proposed_start, r.proposed_end,
-			t.id as tour_id, t.status as tour_status, t.day::text as tour_day, t.start_time as tour_start, t.end_time as tour_end
+			t.id as tour_id, t.status as tour_status, t.day::text as tour_day, t.start_time as tour_start, t.end_time as tour_end,
+			exists (select 1 from enrollments e join children c on c.id = e.child_id where c.family_id = f.id and e.status = 'enrolled'
+				and e.school_year >= school_year_of((now() at time zone 'America/Chicago')::date)) as enrolled
 		from families f
 		left join lateral (
 			select h.id, s.slot_date, s.start_time, s.end_time

@@ -75,7 +75,7 @@ try {
  await probe(`/admin/families/${seed.ada.id}?sheet=guardian`,primary,{action:'guardian'});
  // Prospects share the family page now.
  await probe(`/admin/families/${seed.pat.id}`,'form:has(textarea[name=note]) button',{action:'note'}, {note:'Transport note'});
- await probe(`/admin/families/${seed.pat.id}?enroll=1`,'.dlg button.btn-p',{action:'enroll'});
+ await probe(`/admin/families/${seed.pat.id}?enroll=1`,'.ssheet button.btn-p',{action:'mark-enrolled',family:seed.pat.id});
  await probe('/admin/documents?sheet=upload','button[name=publish][value=yes]',{publish:'yes'},{},seed.cookies.office,true);
  await probe(`/admin/documents?doc=${seed.publicDoc}&confirm=1`,'.dlg button',{action:'delete-doc',id:seed.publicDoc});
  // Forms need a title before they submit now.

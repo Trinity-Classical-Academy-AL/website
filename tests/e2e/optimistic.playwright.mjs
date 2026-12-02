@@ -47,7 +47,7 @@ try {
  await measure('Save tour time','/admin/calendar?type=tour&new=2027-12-21',async()=>{const time=await uniqueTime('2027-12-21');await visible('[name=date]').fill('2027-12-21');await visible('[name=start]').fill(time.start);await visible('[name=end]').fill(time.end)},'.ssheet form button.btn-p',()=>![...document.querySelectorAll('.ssheet')].some(el=>el.getClientRects().length&&!el.closest('[hidden]')));
  await measure('Save student',`/admin/families/${seed.ada.id}?sheet=student`,async()=>{await visible('[name=first]').fill('Perf');await visible('[name=last]').fill('Student after');await visible('[name=grade]').selectOption('3')},'.ssheet button.btn-p',()=>![...document.querySelectorAll('.ssheet')].some(el=>el.getClientRects().length&&!el.closest('[hidden]')));
  await measure('Publish document',`/admin/documents?doc=${seed.publicDoc}`,async()=>{},'.ssheet button[name=publish][value=yes]',()=>![...document.querySelectorAll('.ssheet')].some(el=>el.getClientRects().length&&!el.closest('[hidden]')));
- await measure('Enroll prospect',`/admin/families/${seed.pat.id}?enroll=1`,async()=>{},'.dlg button.btn-p',()=>![...document.querySelectorAll('.dlg')].some(el=>el.getClientRects().length&&!el.closest('[hidden]')));
+ await measure('Enroll prospect',`/admin/families/${seed.pat.id}?enroll=1`,async()=>{await visible('.ssheet [name=new-name]').fill('Perf Child');await visible('.ssheet [name=new-grade]').selectOption('3')},'.ssheet button.btn-p',()=>![...document.querySelectorAll('.ssheet')].some(el=>el.getClientRects().length&&!el.closest('[hidden]')));
  assert.ok(results.every(row=>row.documentRequests===0),JSON.stringify(results));
 
  // Server validation (HTTP 200) retains the original draft, sheet, URL, and focus.
@@ -103,15 +103,16 @@ try {
  await input.fill('');await page.waitForURL(url=>!url.searchParams.has('q'));await page.waitForLoadState('networkidle');
 
  // Instant dialog: no request and no blank frame; Escape restores the opener's focus.
- // The calendar's add sheet is rendered by the server now, so use the family page's Mark enrolled confirmation.
- await db()`update families set roles=${['prospect']} where id=${seed.pat.id}`;
+ // The calendar's add sheet is rendered by the server now, so use the family page's Mark as enrolled sheet.
+ // Undo the enrollment above: Pat stays a prospect for the flows after this one.
+ await db()`delete from children where family_id=${seed.pat.id}`;await db()`update families set roles=${['prospect']} where id=${seed.pat.id}`;
  const enrollLink=`a[href="/admin/families/${seed.pat.id}?enroll=1"]`;
  await goto(`/admin/families/${seed.pat.id}`);let gets=0;
  await page.route('**/admin/families/**',async route=>{gets++;await new Promise(r=>setTimeout(r,500));return route.continue()});
  await page.evaluate(()=>{window.__blank=false;window.__frames=true;function sample(){if(!document.querySelector('main')?.textContent.trim())window.__blank=true;if(window.__frames)requestAnimationFrame(sample)};sample()});
- await visible(enrollLink).click();assert.equal(await visible('.dlg').count(),1);
+ await visible(enrollLink).click();assert.equal(await visible('.ssheet').count(),1);
  assert.equal(gets,0,'Local dialog opening makes no request');
- await page.keyboard.press('Escape');assert.equal(await page.locator('.dlg:visible').count(),0);
+ await page.keyboard.press('Escape');assert.equal(await page.locator('.ssheet:visible').count(),0);
  assert.equal(await visible(enrollLink).evaluate(el=>el===document.activeElement),true);
  assert.equal(await page.evaluate(()=>{window.__frames=false;return window.__blank}),false);
  // Hover prefetch may make a GET; opening/closing itself changes no document.

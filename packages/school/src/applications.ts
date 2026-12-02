@@ -440,25 +440,118 @@ export async function setChildEnrollment(input: { applicationId: string; childId
 		const room = await gradeHasRoom(kid.schoolYear || String(app.school_year), kid.grade, input.childId);
 		if (!room.ok) return { ok: false, error: `${kid.grade === 'K' ? 'Kindergarten' : `Grade ${kid.grade}`} is full (${room.taken} of ${room.seats}). Waitlist ${kid.name.split(' ')[0]}, or raise the seats on the Re-enrollment page.` };
 	}
-	const [prior] = await db()`select status from enrollments where child_id = ${input.childId} and school_year = ${kid.schoolYear || app.school_year}`;
+	const changed = await writeEnrollment({ childId: input.childId, familyId: app.family_id ? String(app.family_id) : null, name: kid.name, grade: kid.grade, schoolYear: kid.schoolYear || String(app.school_year), status: input.status as EnrollmentStatus });
 	// Same status again: nothing changes and nobody is emailed again.
-	if (prior && String(prior.status) === input.status) return { ok: true };
+	if (changed && app.family_id) await logFamilyActivity(String(app.family_id), 'note', input.by, `${kid.name}, ${kid.schoolYear || app.school_year}: ${ENROLLMENT_LABELS[input.status as EnrollmentStatus]}`);
+	return { ok: true };
+}
+
+/**
+ * One child's enrollment for a year (insert or update; same status again does
+ * nothing and returns false). Enrolled makes the child a student and the family
+ * a guardian family. The family is emailed (enrolled, waitlisted) unless quiet.
+ */
+async function writeEnrollment(input: { childId: string; familyId: string | null; name: string; grade: string; schoolYear: string; status: EnrollmentStatus; quiet?: boolean }): Promise<boolean> {
+	const [prior] = await db()`select status from enrollments where child_id = ${input.childId} and school_year = ${input.schoolYear}`;
+	if (prior && String(prior.status) === input.status) return false;
 	await db()`
-		insert into enrollments (id, child_id, school_year, grade, status, contract_signed_on) values (${randomUUID()}, ${input.childId}, ${kid.schoolYear || app.school_year}, ${kid.grade}, ${input.status}, ${input.status === 'enrolled' ? db()`current_date` : null})
+		insert into enrollments (id, child_id, school_year, grade, status, contract_signed_on) values (${randomUUID()}, ${input.childId}, ${input.schoolYear}, ${input.grade}, ${input.status}, ${input.status === 'enrolled' ? db()`current_date` : null})
 		on conflict (child_id, school_year) do update set status = excluded.status, updated_at = now(),
 			contract_signed_on = case when excluded.status = 'enrolled' then coalesce(enrollments.contract_signed_on, current_date) else enrollments.contract_signed_on end`;
-	if (app.family_id && ['enrolled', 'waitlisted'].includes(input.status)) {
-		const contact = await familyContact(String(app.family_id));
-		const year = kid.schoolYear || String(app.school_year);
-		if (contact && input.status === 'enrolled') await sendTemplate('enrollment.enrolled', contact.email, { name: contact.name, child: kid.name.split(' ')[0], year, link: portalOrigin() });
-		if (contact && input.status === 'waitlisted') await sendTemplate('enrollment.waitlisted', contact.email, { name: contact.name, child: kid.name.split(' ')[0], year, grade: kid.grade === 'K' ? 'Kindergarten' : `Grade ${kid.grade}` });
+	if (!input.quiet && input.familyId && ['enrolled', 'waitlisted'].includes(input.status)) {
+		const contact = await familyContact(input.familyId);
+		const child = input.name.split(' ')[0];
+		if (contact && input.status === 'enrolled') await sendTemplate('enrollment.enrolled', contact.email, { name: contact.name, child, year: input.schoolYear, link: portalOrigin() });
+		if (contact && input.status === 'waitlisted') await sendTemplate('enrollment.waitlisted', contact.email, { name: contact.name, child, year: input.schoolYear, grade: input.grade === 'K' ? 'Kindergarten' : `Grade ${input.grade}` });
 	}
 	if (input.status === 'enrolled') {
 		await db()`update children set kind = 'student' where id = ${input.childId}`;
-		await db()`update families set roles = array(select distinct unnest(array_remove(roles, 'prospect') || array['guardian'])) where id = ${app.family_id}`;
+		if (input.familyId) await db()`update families set roles = array(select distinct unnest(array_remove(roles, 'prospect') || array['guardian'])) where id = ${input.familyId}`;
 	}
-	if (app.family_id) await logFamilyActivity(String(app.family_id), 'note', input.by, `${kid.name}, ${kid.schoolYear || app.school_year}: ${ENROLLMENT_LABELS[input.status as EnrollmentStatus]}`);
-	return { ok: true };
+	return true;
+}
+
+const ENROLL_GRADES = ['K', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'];
+/** "Rising 6th", "6th grade", "Grade 2", "Kindergarten", "k" → "6", "6", "2", "K", "K"; '' when unreadable. */
+export function enrollmentGrade(value: string): string {
+	const text = String(value ?? '').trim().toUpperCase();
+	if (/^(RISING\s+)?(K|KG|KINDER(GARTEN)?)$/.test(text)) return 'K';
+	const match = text.match(/^(?:RISING\s+)?(?:GRADE\s+)?(\d{1,2})(?:ST|ND|RD|TH)?(?:\s+GRADE)?$/);
+	return match && ENROLL_GRADES.includes(String(Number(match[1]))) ? String(Number(match[1])) : '';
+}
+
+export type EnrollDraftChild = { id: string; name: string; grade: string; enrolled: boolean };
+/** What the Mark as enrolled sheet starts from: the family's children with readable grades, and the school years it offers. */
+export async function enrollmentDraft(familyId: string, today?: string): Promise<{ years: string[]; schoolYear: string; children: EnrollDraftChild[] }> {
+	await dbReady();
+	const current = schoolYearOf(today), years = [current, shiftSchoolYear(current, 1)];
+	const rows = await db()`
+		select c.id, c.name, c.grade, exists (select 1 from enrollments e where e.child_id = c.id and e.status = 'enrolled' and e.school_year = any(${years}::text[])) as enrolled
+		from children c where c.family_id = ${familyId} order by c.position, c.name`;
+	return { years, schoolYear: current, children: rows.map((row) => ({ id: String(row.id), name: String(row.name), grade: enrollmentGrade(String(row.grade)), enrolled: Boolean(row.enrolled) })) };
+}
+
+/**
+ * Staff move a family that is already at the school to Enrolled in one step:
+ * each picked child (and any child added here) is enrolled for the school year,
+ * becomes a student, and the family becomes a guardian family. Nobody is
+ * emailed. A full grade doesn't block an existing family; it comes back as a
+ * warning. Running it again changes nothing and logs nothing.
+ */
+export async function markFamilyEnrolled(input: {
+	familyId: string; schoolYear: string; children: { id: string; grade: string }[]; added?: { name: string; grade: string }[]; by: string; roles: string[]; today?: string;
+}): Promise<Result<{ enrolled: string[]; warnings: string[]; changed: boolean }>> {
+	await dbReady();
+	if (!input.roles.includes('admin')) return { ok: false, error: 'Only admins can mark a family enrolled.' };
+	const [family] = await db()`select id from families where id = ${input.familyId} and merged_into_id is null`;
+	if (!family) return { ok: false, error: 'That family no longer exists.' };
+	const current = schoolYearOf(input.today);
+	if (![current, shiftSchoolYear(current, 1)].includes(input.schoolYear)) return { ok: false, error: 'Choose a school year.' };
+	const own = new Map((await db()`select id, name from children where family_id = ${input.familyId}`).map((row) => [String(row.id), String(row.name)]));
+	const picked: { id: string | null; name: string; grade: string }[] = [];
+	for (const child of input.children) {
+		const name = own.get(child.id);
+		if (!name) return { ok: false, error: 'One of those children is no longer on this family. Reload and try again.' };
+		picked.push({ id: child.id, name, grade: child.grade });
+	}
+	for (const child of input.added ?? []) {
+		const name = child.name.trim().slice(0, 120);
+		if (!name && !child.grade) continue;
+		if (!name) return { ok: false, error: 'Add the new child’s name, or clear their grade.' };
+		// Already on the family under that name: enroll that child rather than adding a twin.
+		const existing = [...own].find(([, other]) => other.trim().toLowerCase() === name.toLowerCase());
+		if (existing && picked.some((item) => item.id === existing[0])) continue;
+		picked.push({ id: existing?.[0] ?? null, name, grade: child.grade });
+	}
+	if (!picked.length) return { ok: false, error: 'Check at least one child, or add one.' };
+	const missing = picked.find((child) => !ENROLL_GRADES.includes(child.grade.trim().toUpperCase()));
+	if (missing) return { ok: false, error: `Choose a grade for ${missing.name}.` };
+
+	const warnings: string[] = [];
+	let changed = false;
+	for (const child of picked) {
+		const grade = child.grade.trim().toUpperCase();
+		const gradeName = grade === 'K' ? 'Kindergarten' : `Grade ${grade}`;
+		let id = child.id;
+		if (!id) {
+			id = randomUUID();
+			await db()`insert into children (id, family_id, kind, name, grade, school_year) values (${id}, ${input.familyId}, 'student', ${child.name}, ${grade}, ${input.schoolYear})`;
+			changed = true;
+		}
+		const room = await gradeHasRoom(input.schoolYear, grade, id);
+		// The child's record keeps the grade they're in (not "Rising 6th").
+		const [moved] = await db()`update children set grade = ${grade}, school_year = ${input.schoolYear} where id = ${id} and (grade is distinct from ${grade} or school_year is distinct from ${input.schoolYear}) returning id`;
+		const wrote = await writeEnrollment({ childId: id, familyId: input.familyId, name: child.name, grade, schoolYear: input.schoolYear, status: 'enrolled', quiet: true });
+		const [gradeFixed] = await db()`update enrollments set grade = ${grade}, updated_at = now() where child_id = ${id} and school_year = ${input.schoolYear} and grade is distinct from ${grade} returning id`;
+		changed ||= Boolean(moved || wrote || gradeFixed);
+		if (!room.ok && wrote) warnings.push(`${gradeName} is now over its ${room.seats} seats.`);
+	}
+	// Children already enrolled, family role not yet set (the older roles-only button): still a guardian family.
+	const [roled] = await db()`update families set roles = array(select distinct unnest(array_remove(roles, 'prospect') || array['guardian'])) where id = ${input.familyId} and ('prospect' = any(roles) or not ('guardian' = any(roles))) returning id`;
+	changed ||= Boolean(roled);
+	const enrolled = picked.map((child) => `${child.name} (${child.grade.trim().toUpperCase() === 'K' ? 'K' : `grade ${child.grade.trim()}`})`);
+	if (changed) await logFamilyActivity(input.familyId, 'note', input.by, `Marked enrolled for ${input.schoolYear}: ${enrolled.join(', ')}, by ${input.by}. No email sent.`);
+	return { ok: true, enrolled, warnings, changed };
 }
 
 /** Enrollment status per child and school year for a family ("childId|year" → status). */

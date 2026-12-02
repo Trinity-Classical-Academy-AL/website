@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import postgres from 'postgres';
 import { db, dbReady, chicagoToday, addTourSlot, deleteTourSlot, familyTourView, saveSlotBooking, listAdminTours, listTourSlotSummary,
-	listSeries, saveSeries, skipSeriesDate, deleteSeries, materializeSeriesOccurrences, listSeriesOccurrences, nextSeriesDates, bookingWindowEnd, replyToTourRequest, acceptProposedHold, TOUR_NOTE, websiteTourSlots } from '@tca/school';
+	listSeries, saveSeries, skipSeriesDate, deleteSeries, materializeSeriesOccurrences, listSeriesOccurrences, nextSeriesDates, bookingWindowEnd, replyToTourRequest, acceptProposedHold, TOUR_NOTE, websiteTourSlots, startedBy } from '@tca/school';
 import { handleAdmissionsRequest } from '../src/lib/admissions/http.ts';
 
 const dbtest = (name, fn) => test(name, { skip: !process.env.DATABASE_URL }, fn);
@@ -193,16 +193,24 @@ dbtest('public API returns the rule summary and only the next three open publish
 	await f.rule({ start: '08:22', end: '09:12', weekdays: [1], published: false });
 	const [full] = await bookable(rule.id); assert.ok((await f.book(full.id)).ok);
 	await f.slot({ date: addDays(today, -1) });
-	const oneOff = await f.slot({ date: today });
+	// Tomorrow just after midnight: open and ahead of every rule time but (maybe) today's.
+	const oneOff = await f.slot({ date: addDays(today, 1), start: '00:01', end: '00:31' });
+	// Today at midnight has always started: never offered, though its date is today.
+	const started = await f.slot({ date: today, start: '00:00', end: '00:30' });
 	await f.slot({ date: today, start: '03:01', end: '03:31', published: false });
+	// The family /tour page doesn't offer it either (booking it would be refused).
+	const familySlots = (await familyTourView(f.families[1])).slots;
+	assert.ok(familySlots.some(s => s.id === oneOff.id) && !familySlots.some(s => s.id === started.id));
 	const response = await handleAdmissionsRequest(new Request('http://localhost/api/tour-slots'));
 	assert.equal(response.status, 200);
 	const body = await response.json();
 	assert.deepEqual(body.summary, { when: 'Wednesdays & Thursdays & Fridays', time: '8:20 to 9:10 AM', note: TOUR_NOTE });
 	assert.equal(body.slots.length, 3); assert.ok(body.slots.every(s => s.open && s.type && s.when));
-	assert.equal(body.slots[0].when, (await listTourSlotSummary()).find(s => s.id === oneOff.id).when);
+	const summaries = await listTourSlotSummary();
+	assert.ok(body.slots.some(s => s.when === summaries.find(x => x.id === oneOff.id).when));
+	assert.ok(!body.slots.some(s => s.when === summaries.find(x => x.id === started.id).when), 'a time that already started is not offered');
 	assert.ok(!body.slots.some(s => s.when === full.when));
-	const expected = (await listTourSlotSummary()).filter(s => s.published && s.date >= today && s.taken < s.capacity).slice(0,3).map(s => s.when);
+	const expected = summaries.filter(s => s.published && s.date >= today && !startedBy(s.date, s.start, today) && s.taken < s.capacity).slice(0,3).map(s => s.when);
 	assert.deepEqual(body.slots.map(s => s.when), expected);
 	await db()`update schedule_series set published = false`;
 	assert.equal((await websiteTourSlots()).summary, null);

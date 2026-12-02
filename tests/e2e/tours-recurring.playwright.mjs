@@ -90,8 +90,9 @@ try {
 	await sheet.getByRole('button', { name: 'Save', exact: true }).click();
 	await page.waitForURL(url => url.searchParams.has('saved'));
 	assert.equal((await listSeries()).find(s => s.id === rule.id).bookingWindowDays, 92);
-	// Skip one date from its sheet; families can no longer book it.
-	const [occurrence] = (await listTourSlotSummary()).filter(s => s.seriesId === rule.id).sort((a, b) => a.date.localeCompare(b.date));
+	// Skip one date from its sheet; families can no longer book it. Use a date after today: on a Wednesday
+	// or Thursday today's 8:10 time may already have started, and families aren't offered a started time.
+	const [occurrence] = (await listTourSlotSummary()).filter(s => s.seriesId === rule.id && s.date > chicagoToday()).sort((a, b) => a.date.localeCompare(b.date));
 	const skipped = occurrence.date;
 	await page.goto(`${base}${month}&item=${encodeURIComponent(`tour:${occurrence.id}`)}`, { waitUntil: 'networkidle' });
 	// Delete → This date skips just this one (Google Calendar style).

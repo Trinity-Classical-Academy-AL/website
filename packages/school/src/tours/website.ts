@@ -1,6 +1,7 @@
 import { chicagoToday, listSeries, type ScheduleSeries } from '../scheduling/schedule-series.ts';
 import { formatTourClock, slotTypeLabel } from './model.ts';
 import { listTourSlotSummary } from './slots.ts';
+import { startedBy } from '../time.ts';
 
 // Times and how many families fit come from each tour time, so the note stays general.
 export const TOUR_NOTE = "Tours run during a normal school day, so you'll see classes in session. Please arrive a few minutes early; we begin with chapel. To respect our teachers' and staff's time, we wrap up on schedule.";
@@ -29,6 +30,6 @@ export async function defaultTourTime(today = chicagoToday()) {
 }
 export async function websiteTourSlots(today = chicagoToday()) {
 	const [all, summary] = await Promise.all([listTourSlotSummary({ publicOnly: true, today }), publishedTourSummary()]);
-	return { summary, slots: all.filter(s => s.type === 'tour' && s.published && s.date >= today && s.taken < s.capacity).slice(0, 3)
+	return { summary, slots: all.filter(s => s.type === 'tour' && s.published && s.date >= today && !startedBy(s.date, s.start, today) && s.taken < s.capacity).slice(0, 3)
 		.map(s => ({ when: s.when, type: slotTypeLabel(s.type), open: s.taken < s.capacity })) };
 }

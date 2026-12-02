@@ -55,7 +55,7 @@ export async function seedRich({ empty = false, ifEmpty = false } = {}) {
       form_assignments, classreach_events, classreach_families, classreach_students,
       classreach_guardians, classreach_sessions, classreach_alerts, classreach_sync_runs,
       students, prospect_children, announcement_reads, class_students, attendance, report_cards, grade_alerts, scores,
-      message_threads, message_reads, messages, document_comments, document_sections, document_editions, documents restart identity`);
+      message_threads, message_reads, messages, document_comments, document_sections, document_versions, documents restart identity`);
     // Keep schema_version, one-time migration markers (*_v1, seed:*, announcement_reads_since).
     // Wiping those made the next dbReady() replay non-idempotent ALTERs (42710).
     await tx`delete from settings where key not in ('schema_version', 'announcement_reads_since') and key not like '%_v1' and key not like 'seed:%'`;

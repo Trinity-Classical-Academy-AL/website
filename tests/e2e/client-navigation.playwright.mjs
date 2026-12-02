@@ -59,11 +59,11 @@ try {
     });
     const navigation = page.getByRole('navigation', { name: 'Main' });
     await navigation.getByRole('link', { name: 'Documents', exact: true }).click();
-    await page.waitForURL(base + '/g/documents');
+    await page.waitForURL(base + '/documents');
     await page.getByRole('heading', { name: 'Documents', exact: true }).waitFor();
     assert.ok(await page.evaluate(() => window.perfSidebar === document.querySelector('[data-portal-sidebar]')));
     if (width === 1440) {
-      assert.equal(await page.locator('.side .nav a[aria-current="page"]').getAttribute('href'), '/g/documents');
+      assert.equal(await page.locator('.side .nav a[aria-current="page"]').getAttribute('href'), '/documents');
       // A tall fixture verifies the scrolling container independently of seed row count.
       await page.evaluate(() => {
         const pad = () => { const child = document.querySelector('.main > div'); if (child) child.style.minHeight = '2400px'; };
@@ -76,7 +76,7 @@ try {
       await page.getByRole('heading', { name: 'Students', exact: true }).waitFor();
       assert.equal(await page.locator('main:visible').evaluate(el => el.scrollTop), 0);
       await page.goBack();
-      await page.waitForURL(base + '/g/documents');
+      await page.waitForURL(base + '/documents');
       await page.waitForFunction(() => document.querySelector(innerWidth < 760 ? '.mwrap' : '.main').scrollTop === 230);
       await page.goForward();
       await page.waitForURL(base + '/g/students');

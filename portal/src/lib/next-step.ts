@@ -97,7 +97,7 @@ export function nextStep(row: DirectoryFamily, interview: { date: string; when: 
 		if (app.status === 'approved') return {
 			key: 'waiting', tone: 'wait',
 			title: 'Approved. Waiting for their full application',
-			detail: app.fullApplication ? (app.fullApplication.status === 'draft' ? 'They’ve started it.' : 'They have it in the portal but haven’t started.') : 'Publish a Full application form (Documents & forms) so they get it.',
+			detail: app.fullApplication ? (app.fullApplication.status === 'draft' ? 'They’ve started it.' : 'They have it in the portal but haven’t started.') : 'Publish a Full application form (Documents → Forms) so they get it.',
 			primary: { kind: 'link', label: 'Open application', href: `/admin/applications?app=${app.id}` },
 		};
 		if (app.status === 'interview') {

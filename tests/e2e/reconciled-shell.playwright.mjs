@@ -45,7 +45,8 @@ try {
    await link('/admin/families');await checkScroll(0);
    await page.goBack();await page.waitForURL(/tab=forms/);await hydrated();await checkScroll(470);
    assert.ok(await page.evaluate(()=>window.reconcileSidebar===document.querySelector('[data-portal-sidebar]')));
-   assert.equal(await page.locator('.side .nav a[aria-current=page]').getAttribute('href'),'/admin/documents');
+   // Files and Forms sit under the one Documents item (/staff/documents) in the sidebar.
+   assert.equal(await page.locator('.side .nav a[aria-current=page]').getAttribute('href'),'/staff/documents');
    // Live server search uses replace navigation and retains the mobile window too.
    await link('/admin/families');
    const search=page.locator('form.tools input[name=q]:visible');await search.fill('Ada');

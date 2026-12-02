@@ -5,8 +5,8 @@ import {
 	listApplications, syncApplications, type Application, type FamilyAccount, type IncomingRow,
 	createTeacherApplication, db, resendClassReachLink, setApplicationStatus, getTourRequest,
 } from '@tca/school';
-import { tourRequestActions, withParams } from './tour-request.ts';
-import { ACTION_KEYS, STEP_KEYS, nextStep, type NextStep, type StepKey } from '../next-step.ts';
+import { newTour, tourRequestActions, withParams } from './tour-request.ts';
+import { ACTION_KEYS, STEP_KEYS, canProposeTour, nextStep, type NextStep, type StepKey } from '../next-step.ts';
 import { runActions } from '../actions.ts';
 import { csrfToken } from '../security.ts';
 
@@ -114,7 +114,8 @@ export function buildDirectory(accounts: FamilyAccount[], inquiries: IncomingRow
 		const stage: Stage = account?.enrolled || roles.includes('guardian') || enrolledInFormaloo ? 'enrolled'
 			: apps.some((app) => app.status !== 'withdrawn' && app.status !== 'declined') ? 'applied'
 			: account?.tour.startsWith('Booked') || real.some((row) => row.contactType === 'visit' && row.status === 'confirmed') ? 'tour'
-			: account ? 'account'
+			// A record staff started (a tour for an email-only family) isn't an account until they sign in.
+			: account && (account.claimed !== false || (!real.length && !updates.length)) ? 'account'
 			: real.length ? 'inquired' : 'updates';
 		const open = own.filter((row) => row.status === 'new');
 		const followUp: FollowUp = open.some((row) => !row.contactedAt && now - Date.parse(row.createdAt) >= 14 * DAY) ? 'overdue'
@@ -218,7 +219,8 @@ export async function loadFamilyDirectory(Astro: AstroGlobal, family: NonNullabl
 		},
 		...nextStepActions(Astro, by),
 		// The family's tour request sheet (?family=…&tour=1): back to their sheet after.
-		...tourRequestActions((sent) => withParams(Astro.url, { tour: '', 'tour-sent': sent }), tourDraft),
+		// A family that already has a tour sees it (exists) instead of starting another.
+		...tourRequestActions((sent, familyId) => withParams(Astro.url, { tour: sent === 'exists' ? '1' : '', 'tour-sent': sent, ...(familyId ? { family: familyId } : {}) }), tourDraft, by),
 		// Marks every open inquiry of the family at once.
 		contacted: async (form) => {
 			for (const id of form.getAll('id').map(String)) {
@@ -269,8 +271,10 @@ export async function loadFamilyDirectory(Astro: AstroGlobal, family: NonNullabl
 	const focus = selected?.inquiries.find((row) => row.status === 'new') ?? selected?.inquiries[0] ?? null;
 	const feed = selected ? await familyFeed(selected) : [];
 	// "Propose a time" / "Change time" on the family's next step opens their tour request in place of the sheet.
+	// A family with no tour gets a new one (Propose a tour time).
 	const tourId = params.get('tour') === '1' ? selected?.account?.tourId : null;
-	const tourRequest = tourId ? await getTourRequest(tourId) : null;
+	const tourRequest = tourId ? await getTourRequest(tourId)
+		: params.get('tour') === '1' && selected && canProposeTour(selected) ? await newTour(selected) : null;
 	const href = (changes: Record<string, string>) => {
 		const url = new URL(base);
 		for (const [key, value] of Object.entries(changes)) value ? url.searchParams.set(key, value) : url.searchParams.delete(key);

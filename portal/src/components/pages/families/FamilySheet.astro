@@ -9,6 +9,7 @@ import SheetBody from '../../ui/SheetBody.astro';
 import Icon from '../../ui/Icon.astro';
 import { formatChicago, incomingDate, incomingDetailsText, inquiryDetailsText, type IncomingRow } from '@tca/school';
 import { stageLabel, type FamilyDirectoryView } from '../../../lib/pages/families.ts';
+import { canProposeTour, stepProposesTour } from '../../../lib/next-step.ts';
 interface Props { view: FamilyDirectoryView }
 const { selected: row, focus, feed, by, csrf, error, closeUrl, href, contactedLabel, stepOf } = Astro.props.view;
 const step = row ? stepOf(row) : null;
@@ -19,6 +20,8 @@ const channel = (inquiry: IncomingRow) => inquiry.externalSource === 'formaloo' 
 const details = (inquiry: IncomingRow) => inquiry.externalSource ? incomingDetailsText(inquiry.details) : inquiryDetailsText(inquiry.details as any);
 const emailId = row?.account?.id ?? row?.inquiries[0]?.id;
 const profile = row?.account ? `/admin/families/${row.account.id}` : null;
+// No tour to change: the Tour row offers one (unless the next step's button already does).
+const offerTour = !!row && canProposeTour(row) && !stepProposesTour(step);
 ---
 {row && <Sheet openUrl={href({ family: row.key })} closeUrl={closeUrl} dialog={{ role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Family details' }}>
 	<SheetHeader closeHref={closeUrl}><div class="sh-tt sh-tt-row"><h2 class="h2">{row.name || row.emails[0]}</h2>{profile && <a class="sh-ic sh-open" href={profile} aria-label="Open full family page" title="Open full family page"><Icon name="expand" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" /></a>}</div></SheetHeader>
@@ -31,7 +34,7 @@ const profile = row?.account ? `/admin/families/${row.account.id}` : null;
 				{row.phone && <div><dt>Phone</dt><dd><a href={`tel:${row.phone}`}>{row.phone}</a></dd></div>}
 				<div><dt>Stage</dt><dd><span class:list={['badge', row.stage === 'enrolled' ? 'b-green' : 'b-gray']}>{stageLabel(row.stage)}</span>{row.priorYear && <span class="badge b-gray">Prior year</span>}{row.alreadyFamily && <span class="badge b-gray">Already a family</span>}</dd></div>
 				{row.children.length > 0 && <div><dt>Children</dt><dd>{row.children.join(', ')}</dd></div>}
-				{row.tour && <div><dt>Tour</dt><dd class="kv-wrap">{row.tour}</dd></div>}
+				{(row.tour || offerTour) && <div><dt>Tour</dt><dd class="kv-wrap">{row.tour || 'None'}{offerTour && <> · <a href={href({ family: row.key, tour: '1' })}>Propose a tour time</a></>}</dd></div>}
 				<div><dt>Contacted</dt><dd>{row.contactedAt ? `${incomingDate(row.contactedAt)} · ${row.contactedBy || 'Staff'}` : 'Not yet'}</dd></div>
 				<div><dt>First seen</dt><dd>{formatChicago(row.firstAt, false)}</dd></div>
 			</dl>
@@ -44,7 +47,7 @@ const profile = row?.account ? `/admin/families/${row.account.id}` : null;
 					badge: inquiry.id === step?.inquiryId ? { text: step?.key === 'hiring' ? 'Teaching' : 'Needs reply', tone: 'b-gold' } : undefined,
 					body: inquiry.message || undefined, pre: details(inquiry) || undefined })),
 				...row.updates.map((signup) => ({ at: signup.createdAt, when: incomingDate(signup.createdAt), icon: 'announcement', title: 'Joined the updates list', preview: signup.source || 'Website' })),
-				...(row.account ? [{ at: row.account.createdAt, when: incomingDate(row.account.createdAt), icon: 'home', title: 'Created a portal account', preview: '' }] : []),
+				...(row.account && row.account.claimed !== false ? [{ at: row.account.createdAt, when: incomingDate(row.account.createdAt), icon: 'home', title: 'Created a portal account', preview: '' }] : []),
 			]} />
 		</section>}
 		{(row.account || focus) && <section class="sh-sec">

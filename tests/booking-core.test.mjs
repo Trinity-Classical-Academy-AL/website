@@ -153,6 +153,75 @@ if (!process.execArgv.includes('--experimental-test-module-mocks')) {
   const declined=await f.hold(); await s.declineTourRequest(declined);
   assert.equal(await s.getTourRequest(declined),null);
  });
+ // Staff start a tour for a family with none (Families → Propose a tour time). September 2027; private times cleaned up after.
+ test('staff start a tour for a prospect with none: one tour, one email, no duplicates, capacity and validation hold', async t => {
+  const f=await fixture(t), by='office@example.com';
+  const fresh=`fresh-${randomUUID()}@example.com`, full=`full-${randomUUID()}@example.com`;
+  t.after(async () => {
+   await s.db()`delete from families where lower(email) in (${fresh}, ${full})`;
+   await s.db()`delete from tour_slots where slot_type='private_tour' and slot_date between '2027-09-01' and '2027-09-30'`;
+  });
+  const holdsOf=familyId=>s.db()`select * from tour_holds where family_id=${familyId}`;
+  const accountOf=async familyId=>(await s.listFamilyAccounts()).find(row=>row.id===familyId);
+  const notes=familyId=>s.db()`select by, kind, note from family_activity where family_id=${familyId}`;
+  const time={date:'2027-09-07',start:'08:10',end:'09:00',message:'',by};
+  // A portal family (Michelle's case): propose. One tour, waiting on them; one email; one note on the family.
+  const family=f.families[1];
+  assert.deepEqual(await s.startStaffTour({...time,familyId:family,mode:'proposed'}),{ok:true,familyId:family});
+  assert.deepEqual(calls,[['email',{to:`${family}@example.com`,subject:'A tour time to confirm',template:'tour.proposed'}]]);
+  const [proposed,...extra]=await holdsOf(family);
+  assert.equal(extra.length,0);
+  assert.deepEqual([proposed.kind,proposed.status,(await s.db()`select proposed_date::text as d from tour_holds where id=${proposed.id}`)[0].d,proposed.proposed_start,proposed.proposed_end],['other','proposed','2027-09-07','08:10','09:00']);
+  const account=await accountOf(family);
+  assert.deepEqual([account.tourId,account.tour],[proposed.id,`Time proposed: ${s.formatTourWhen('2027-09-07','08:10','09:00')}`]);
+  assert.equal((await s.getTourRequest(proposed.id)).state,'proposed','the card moves to Tour time proposed, with Change time');
+  assert.deepEqual((await notes(family)).map(row=>[row.by,row.kind,row.note]),[[by,'note',`Proposed a tour: ${s.formatTourWhen('2027-09-07','08:10','09:00')}. Emailed them to accept it.`]]);
+  // Never a second tour: the existing one is returned to open instead, nothing is sent.
+  calls.length=0;
+  const again=await s.startStaffTour({...time,date:'2027-09-08',familyId:family,mode:'confirmed'});
+  assert.deepEqual([again.ok,again.existing],[false,proposed.id]);
+  assert.deepEqual(calls,[]); assert.equal((await holdsOf(family)).length,1);
+  // An email-only family (an inquiry, no account): book it. A portal record (no password) holds the tour; they sign in with this email to see it.
+  calls.length=0;
+  const started=await s.startStaffTour({...time,email:` ${fresh.toUpperCase()} `,name:'Sarah Example',phone:'555',mode:'confirmed',message:'See you then'});
+  assert.equal(started.ok,true);
+  assert.deepEqual(calls,[['email',{to:fresh,subject:'Your Trinity tour is confirmed',template:'tour.confirmed'}]]);
+  const [created]=await s.db()`select id, name, password_hash, roles from families where email=${fresh}`;
+  assert.equal(started.familyId,created.id,'the new record is the family from now on');
+  assert.deepEqual([created.name,created.password_hash,created.roles],['Sarah Example','',['prospect']]);
+  assert.equal((await s.db()`select 1 from family_emails where family_id=${created.id} and email=${fresh} and is_primary`).length,1);
+  const [booked]=await holdsOf(created.id); f.slots.push(booked.slot_id);
+  assert.deepEqual([booked.kind,booked.status,booked.family_name,booked.reply_message],['slot','confirmed','Sarah Example','See you then']);
+  const shell=await accountOf(created.id);
+  assert.deepEqual([shell.claimed,shell.tourId,shell.tour],[false,booked.id,`Booked ${s.formatTourWhen('2027-09-07','08:10','09:00')}`]);
+  // Signing in with that email claims the record (and with it the tour on /tour): no second family.
+  calls.length=0;
+  assert.equal((await s.beginPortalEmail(fresh,'/tour')).step,'sent');
+  assert.equal((await s.db()`select 1 from email_tokens where family_id=${created.id} and purpose='verify'`).length,1);
+  assert.deepEqual(calls.map(call=>call[1].template),['account.setup']);
+  // The same email again (another tab): their tour, not a second family or tour.
+  calls.length=0;
+  assert.equal((await s.startStaffTour({...time,email:fresh,mode:'proposed'})).existing,booked.id);
+  assert.equal((await s.db()`select 1 from families where lower(email)=${fresh}`).length,1); assert.deepEqual(calls,[]);
+  // A full time is refused and leaves nothing behind: no tour, no note, no new family, no email.
+  const open=await f.slot({date:'2027-09-09',start:'09:00',end:'10:00',capacity:1,capacityUnit:'families'});
+  assert.deepEqual(await s.saveSlotBooking(f.party(open.id,f.families[0],{headCount:1}),today),{ok:true});
+  calls.length=0;
+  const other=f.families[2];
+  assert.deepEqual(await s.startStaffTour({...time,date:open.date,start:open.start,end:open.end,familyId:other,mode:'confirmed'}),{ok:false,error:'That time is full.'});
+  assert.deepEqual(await s.startStaffTour({...time,date:open.date,start:open.start,end:open.end,email:full,mode:'confirmed'}),{ok:false,error:'That time is full.'});
+  assert.deepEqual(calls,[]);
+  assert.equal((await holdsOf(other)).length,0); assert.equal((await notes(other)).length,0);
+  assert.equal((await s.db()`select 1 from families where lower(email)=${full}`).length,0);
+  // Validation: a time that has passed, end before start, no email, an unknown or enrolled family.
+  assert.equal((await s.startStaffTour({...time,date:'2020-01-01',familyId:other,mode:'proposed'})).fields.date,'That time has already passed. Choose a later one.');
+  assert.equal((await s.startStaffTour({...time,start:'10:00',end:'09:00',familyId:other,mode:'proposed'})).fields.end,'End must be after start.');
+  assert.deepEqual(await s.startStaffTour({...time,email:'not-an-email',mode:'proposed'}),{ok:false,error:'That family has no email to send the tour to.'});
+  assert.deepEqual(await s.startStaffTour({...time,familyId:randomUUID(),mode:'proposed'}),{ok:false,error:'That family is gone.'});
+  await s.db()`update families set roles=${['guardian']} where id=${other}`;
+  assert.deepEqual(await s.startStaffTour({...time,familyId:other,mode:'proposed'}),{ok:false,error:'They’re already enrolled.'});
+  assert.deepEqual(calls,[]); assert.equal((await holdsOf(other)).length,0);
+ });
  // Booked tours (confirmed requests and families' own bookings) use dates in August 2027; private times there are cleaned up after.
  const cleanAugust=async()=>{ await s.db()`delete from tour_slots where slot_type='private_tour' and slot_date between '2027-08-01' and '2027-08-31'`; };
  const timeAt=(date,start)=>s.db()`select id, slot_type from tour_slots where slot_date=${date} and start_time=${start}`;

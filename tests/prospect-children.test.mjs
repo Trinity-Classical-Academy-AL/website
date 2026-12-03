@@ -32,19 +32,34 @@ async function cleanup(sql, ids, emails) {
 
 const allEmails = async (sql) => (await sql`select count(*)::int as n from email_log`)[0].n;
 const kidsOf = async (sql, family) => (await sql`select id, kind, name, grade, school_year from children where family_id = ${family} order by position, name`).map((row) => ({ ...row, id: String(row.id) }));
+// Everything Add child must leave alone: enrollments, the family's roles and stage, email.
+async function sideEffects(sql, sessionAccess, family, email) {
+	const [row] = await sql`select
+		(select count(*)::int from enrollments e join children c on c.id = e.child_id where c.family_id = ${family}) as enrollments,
+		(select count(*)::int from enrollments) as all_enrollments,
+		(select roles from families where id = ${family}) as roles,
+		(select count(*)::int from email_log) as emails`;
+	return { enrollments: row.enrollments, allEnrollments: row.all_enrollments, roles: row.roles, emails: row.emails, stage: (await sessionAccess(family, email)).stage };
+}
 const activityOf = async (sql, family) => (await sql`select by, note from family_activity where family_id = ${family} order by at, id`).map((row) => row.note);
 
-test('add child: saves, edits and removes a prospective child, logs it, and emails nobody', async (t) => {
+test('add child: add, edit and remove touch only the prospective children row: no enrollment, no role or stage change, no email', async (t) => {
 	if (!process.env.DATABASE_URL) return t.skip('DATABASE_URL is not set');
-	const { db, getFamily, prospectChildYears, saveProspectChild, removeProspectChild, listProspectChildren } = await school();
+	const { db, getFamily, prospectChildYears, saveProspectChild, removeProspectChild, listProspectChildren, sessionAccess } = await school();
 	const sql = db();
 	const email = `addchild-${Date.now()}@example.com`;
 	const family = await makeFamily(sql, getFamily, 'Tess Taylor', email);
 	const [next, current] = prospectChildYears();
 	try {
-		const emailsBefore = await allEmails(sql);
+		const before = await sideEffects(sql, sessionAccess, family, email);
+		assert.deepEqual({ ...before, allEnrollments: 0, emails: 0 }, { enrollments: 0, allEnrollments: 0, roles: ['prospect'], emails: 0, stage: 'visitor' });
+		const unchanged = async (step) => assert.deepEqual(await sideEffects(sql, sessionAccess, family, email), before, `${step}: no enrollment, role, stage or email change`);
+		const emailsBefore = before.emails;
 		const added = await saveProspectChild({ familyId: family, name: '  Avery   Taylor ', grade: 'Rising 6th', schoolYear: next, by, roles: ADMIN });
 		assert.equal(added.ok, true, added.error);
+		// Exactly one new row: a prospective child with the cleaned name, the read grade and the year.
+		assert.deepEqual((await kidsOf(sql, family)).map((kid) => [kid.id, kid.kind, kid.name, kid.grade, kid.school_year]), [[added.id, 'prospective', 'Avery Taylor', '6', next]]);
+		await unchanged('add');
 		const second = await saveProspectChild({ familyId: family, name: 'Blake', grade: 'k', schoolYear: current, by, roles: ADMIN });
 		assert.equal(second.ok, true, second.error);
 		assert.deepEqual((await kidsOf(sql, family)).map((kid) => [kid.kind, kid.name, kid.grade, kid.school_year]), [['prospective', 'Avery Taylor', '6', next], ['prospective', 'Blake', 'K', current]]);
@@ -58,10 +73,13 @@ test('add child: saves, edits and removes a prospective child, logs it, and emai
 		const same = await saveProspectChild({ familyId: family, id: second.id, name: 'Blake Taylor', grade: '1', schoolYear: next, by, roles: ADMIN });
 		assert.equal(same.changed, false, 'saving unchanged logs nothing');
 		assert.deepEqual((await kidsOf(sql, family)).at(-1), { id: second.id, kind: 'prospective', name: 'Blake Taylor', grade: '1', school_year: next });
+		assert.equal((await kidsOf(sql, family)).length, 2, 'edit updates in place, adds no row');
+		await unchanged('edit');
 
 		// Remove.
 		assert.deepEqual(await removeProspectChild({ familyId: family, id: second.id, by, roles: ADMIN }), { ok: true });
 		assert.deepEqual((await kidsOf(sql, family)).map((kid) => kid.name), ['Avery Taylor']);
+		await unchanged('remove');
 
 		assert.deepEqual(await activityOf(sql, family), [
 			`Added child Avery Taylor (grade 6, ${next}). No email sent.`,
@@ -165,26 +183,57 @@ test('add child: admins only, this family only, prospective families and childre
 	}
 });
 
-test('add child: a child on an application is removed from the application, not here', async (t) => {
+test('remove child: refused with a clear error when the child is on an application', async (t) => {
 	if (!process.env.DATABASE_URL) return t.skip('DATABASE_URL is not set');
-	const { db, getFamily, prospectChildYears, saveProspectChild, removeProspectChild } = await school();
+	const { db, getFamily, prospectChildYears, saveProspectChild, removeProspectChild, sessionAccess } = await school();
 	const sql = db();
 	const email = `childapp-${Date.now()}@example.com`;
 	const family = await makeFamily(sql, getFamily, 'Ada Applied', email);
 	const [next] = prospectChildYears();
 	try {
-		const kid = randomUUID(), app = randomUUID();
-		await sql`insert into children (id, family_id, kind, name, grade, school_year) values (${kid}, ${family}, 'prospective', ${'Ada Junior'}, ${'Rising 2nd'}, ${next})`;
-		await sql`insert into applications (id, family_id, email, name, school_year, status, students) values
-			(${app}, ${family}, ${email}, ${'Ada Applied'}, ${next}, 'interview', ${sql.json([{ name: 'Ada Junior', grade: 'Rising 2nd', currentSchool: '', childId: kid, schoolYear: next }])})`;
+		const listed = randomUUID(), linked = randomUUID(), app = randomUUID();
+		await sql`insert into children (id, family_id, kind, name, grade, school_year) values
+			(${listed}, ${family}, 'prospective', ${'Ada Junior'}, ${'Rising 2nd'}, ${next}), (${linked}, ${family}, 'prospective', ${'Abe Junior'}, ${'3'}, ${next})`;
+		// One child listed in the application's students, one linked by applications.child_id.
+		await sql`insert into applications (id, family_id, email, name, school_year, status, students, child_id) values
+			(${app}, ${family}, ${email}, ${'Ada Applied'}, ${next}, 'interview', ${sql.json([{ name: 'Ada Junior', grade: 'Rising 2nd', currentSchool: '', childId: listed, schoolYear: next }])}, ${linked})`;
+		const before = await sideEffects(sql, sessionAccess, family, email);
+		for (const [id, name] of [[listed, 'Ada Junior'], [linked, 'Abe Junior']]) {
+			const refused = await removeProspectChild({ familyId: family, id, by, roles: ADMIN });
+			assert.equal(refused.ok, false, name);
+			assert.equal(refused.error, `Can’t remove ${name}: they’re on the family’s ${next} application. Remove them from it on the Applications page instead.`);
+		}
+		assert.equal((await kidsOf(sql, family)).length, 2, 'nothing removed');
+		assert.deepEqual(await activityOf(sql, family), [], 'nothing logged');
+		assert.deepEqual(await sideEffects(sql, sessionAccess, family, email), before);
+		// Editing still works (fix a typo, set a readable grade).
+		const fixed = await saveProspectChild({ familyId: family, id: listed, name: 'Ada Junior', grade: 'Rising 2nd', schoolYear: next, by, roles: ADMIN });
+		assert.equal(fixed.ok, true, fixed.error);
+		assert.equal((await kidsOf(sql, family)).find((kid) => kid.id === listed).grade, '2');
+	} finally {
+		await cleanup(sql, [family], [email]);
+	}
+});
+
+test('remove child: refused with a clear error when the child has an enrollment record', async (t) => {
+	if (!process.env.DATABASE_URL) return t.skip('DATABASE_URL is not set');
+	const { db, getFamily, prospectChildYears, removeProspectChild, sessionAccess } = await school();
+	const sql = db();
+	const email = `childenr-${Date.now()}@example.com`;
+	const family = await makeFamily(sql, getFamily, 'Eve Enrolling', email);
+	const [next] = prospectChildYears();
+	try {
+		const kid = randomUUID();
+		await sql`insert into children (id, family_id, kind, name, grade, school_year) values (${kid}, ${family}, 'prospective', ${'Eve Junior'}, ${'4'}, ${next})`;
+		await sql`insert into enrollments (id, child_id, school_year, grade, status) values (${randomUUID()}, ${kid}, ${next}, '4', 'pending')`;
+		const before = await sideEffects(sql, sessionAccess, family, email);
 		const refused = await removeProspectChild({ familyId: family, id: kid, by, roles: ADMIN });
 		assert.equal(refused.ok, false);
-		assert.match(refused.error, /on an application/);
-		assert.equal((await kidsOf(sql, family)).length, 1);
-		// Editing still works (fix a typo, set a readable grade).
-		const fixed = await saveProspectChild({ familyId: family, id: kid, name: 'Ada Junior', grade: 'Rising 2nd', schoolYear: next, by, roles: ADMIN });
-		assert.equal(fixed.ok, true, fixed.error);
-		assert.equal((await kidsOf(sql, family))[0].grade, '2');
+		assert.equal(refused.error, `Can’t remove Eve Junior: they have a ${next} enrollment record (pending). Change it on the Applications page instead.`);
+		assert.equal((await kidsOf(sql, family)).length, 1, 'nothing removed');
+		assert.equal((await sql`select count(*)::int as n from enrollments where child_id = ${kid}`)[0].n, 1, 'enrollment kept');
+		assert.deepEqual(await activityOf(sql, family), []);
+		assert.deepEqual(await sideEffects(sql, sessionAccess, family, email), before);
 	} finally {
 		await cleanup(sql, [family], [email]);
 	}
@@ -242,7 +291,9 @@ test('add child: wired into the family page and Families sheet with CSRF, the ad
 	assert.match(read('portal/src/lib/pages/families.ts'), /roles: Astro\.locals\.roles/);
 	const sheet = read('portal/src/components/pages/families/ChildSheet.astro');
 	assert.match(sheet, /name="csrf"/);
-	assert.match(sheet, /No email is sent to the family\./);
+	assert.match(sheet, /<p class="hint">This records a prospective child on the family\. It does not enroll them or send any email\.<\/p>/);
+	assert.equal((sheet.match(/class="hint"/g) || []).length, 1, 'one hint line');
+	assert.doesNotMatch(sheet, /No email is sent to the family/, 'the old hint is gone');
 	assert.match(sheet, /data-confirm=\{`Remove /, 'remove asks first');
 	const familySheet = read('portal/src/components/pages/families/FamilySheet.astro');
 	assert.match(familySheet, /child: 'new' \}\)}>Add child<\/a>/);
@@ -251,5 +302,8 @@ test('add child: wired into the family page and Families sheet with CSRF, the ad
 	const lib = read('packages/school/src/applications.ts');
 	const body = lib.slice(lib.indexOf('export async function saveProspectChild'), lib.indexOf('/** Enrollment status per child and school year'));
 	assert.ok(body.length > 0);
-	assert.doesNotMatch(body, /sendTemplate|sendEmail|notifyStaff|routeEmail/);
+	assert.doesNotMatch(body, /sendTemplate|sendEmail|notifyStaff|routeEmail|writeEnrollment/);
+	// Only children rows (and the activity log) are written: never enrollments or the family's roles.
+	assert.doesNotMatch(body, /insert into enrollments|update enrollments|delete from enrollments|update families|roles =/);
+	assert.deepEqual([...body.matchAll(/(insert into|update|delete from) (\w+)/g)].map((match) => match[2]).sort(), ['children', 'children', 'children']);
 });

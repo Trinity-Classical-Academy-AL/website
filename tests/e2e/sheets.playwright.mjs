@@ -286,7 +286,7 @@ try {
    await page.goto(`${base}/admin/families?tab=prospects&q=Addchild-E2E&family=${fam.id}`,{waitUntil:'networkidle'});
    await sheet().locator('dd').getByRole('link',{name:'Add child',exact:true}).click();
    await page.waitForURL(url=>url.searchParams.get('child')==='new'&&url.searchParams.get('family')===fam.id);
-   await sheet().getByText('No email is sent to the family.',{exact:true}).waitFor();
+   await sheet().getByText('This records a prospective child on the family. It does not enroll them or send any email.',{exact:true}).waitFor();
    await sheet().getByRole('button',{name:'Save',exact:true}).click();
    assert.equal(await sheet().locator('[name=first]').evaluate(input=>input.validity.valueMissing),true,'a name is required');
    await sheet().locator('[name=first]').fill('Sky');
@@ -317,6 +317,12 @@ try {
    await sheet().getByRole('button',{name:'Save',exact:true}).click();
    await page.getByText('Child saved. No email was sent.',{exact:true}).waitFor();
    await panel.getByText('Grade 4',{exact:false}).waitFor();
+   // Adding, removing and editing left only a prospective child: no enrollment, still a prospect, nothing emailed.
+   const [held]=await db()`select (select count(*)::int from enrollments e join children c on c.id=e.child_id where c.family_id=${fam.id}) as enrollments,
+    (select array_agg(kind) from children where family_id=${fam.id}) as kinds, (select roles from families where id=${fam.id}) as roles, (select count(*)::int from email_log) as emails`;
+   assert.deepEqual({...held},{enrollments:0,kinds:['prospective'],roles:['prospect'],emails:emailsBefore});
+   await page.goto(`${base}/admin/families?tab=prospects&q=Addchild-E2E`,{waitUntil:'networkidle'});
+   assert.equal(await page.locator('main tr').filter({hasText:fam.name,visible:true}).count(),1,'still under Prospects');
    // Mark as enrolled starts from the hand-added child, with the grade staff picked.
    const [sky]=await db()`select id, school_year from children where family_id=${fam.id}`;
    await page.goto(`${base}/admin/families/${fam.id}?enroll=1`,{waitUntil:'networkidle'});

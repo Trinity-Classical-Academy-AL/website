@@ -1,5 +1,6 @@
 import { db, dbReady } from './db.ts';
-import { portalOrigin, sendEmail, type EmailResult } from './email.ts';
+import { portalOrigin, recordEmail, sendEmail, type EmailResult } from './email.ts';
+import { TEST_PREFIX } from './email-kinds.ts';
 import { richTextEmailHtml } from './rich-text.ts';
 
 /**
@@ -196,14 +197,19 @@ export async function setEmailEnabled(key: string, on: boolean): Promise<void> {
 	await db()`insert into settings (key, value) values (${SWITCHES}, ${db().json(all)}) on conflict (key) do update set value = excluded.value`;
 }
 
-/** Render and send one catalog email, unless it's turned off (logged either way). */
-export async function sendTemplate(key: string, to: string, vars: Record<string, string | number | undefined>, replyTo?: string): Promise<EmailResult> {
+/**
+ * Render and send one catalog email, unless it's turned off (logged either way, with the copy
+ * it would have sent). `test` (Developer → Emails "Send me a test") logs it as `test:<key>`
+ * so tests don't count as real sends of that email.
+ */
+export async function sendTemplate(key: string, to: string, vars: Record<string, string | number | undefined>, replyTo?: string, options: { test?: boolean } = {}): Promise<EmailResult> {
 	const rendered = await renderEmail(key, vars);
+	const template = options.test ? `${TEST_PREFIX}${key}` : key;
 	if (!(await emailEnabled(key))) {
-		try { await db()`insert into email_log (template, recipient, subject, delivered, reason) values (${key}, ${to}, ${rendered.subject.slice(0, 300)}, false, 'turned-off')`; } catch {}
+		await recordEmail({ template, to, subject: rendered.subject, delivered: false, reason: 'turned-off', text: rendered.text, html: rendered.html });
 		return { delivered: false, reason: 'turned-off' };
 	}
-	return sendEmail({ to, ...rendered, ...(replyTo ? { replyTo } : {}), template: key });
+	return sendEmail({ to, ...rendered, ...(replyTo ? { replyTo } : {}), template });
 }
 
 export type EmailLogRow = { at: string; template: string; recipient: string; subject: string; delivered: boolean; reason: string };

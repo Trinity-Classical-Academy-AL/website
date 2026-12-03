@@ -64,6 +64,7 @@ export async function createInquiry(input: {
 			await notifyStaff(
 				source === 'interview' ? `New interview request: ${name}` : 'New inquiry',
 				[`Name: ${name || '—'}`, `Interested in: ${INTERESTS.find((item) => item.value === interest)?.label ?? '—'}`, `Email: ${email}`, `Phone: ${phone || '—'}`, `Grades: ${grades.join(', ') || '—'}`, `Source: ${source}`, `Message: ${message || '—'}`, inquiryDetailsText(input.details || {}), `${portalOrigin()}/admin/inquiries?inquiry=${id}`].filter(Boolean).join('\n'),
+				{ kind: source === 'interview' ? 'staff.interview-request' : 'staff.inquiry' },
 			);
 		} catch { console.error('[inquiry] Staff notification failed; inquiry saved.', id); }
 	}

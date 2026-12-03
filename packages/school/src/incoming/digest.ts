@@ -44,7 +44,7 @@ export async function runIncomingDigest(options: DigestOptions = {}): Promise<{s
   const text=buildDigest(data.rows,data.lastSent,now);
   return text ? {text} : {skipped:'empty'};
  };
- const send=(text:string)=>(options.send || sendEmail)({to:staffNotifyEmail(),subject:'Incoming contacts',text});
+ const send=(text:string)=>(options.send || sendEmail)({to:staffNotifyEmail(),subject:'Incoming contacts',text,template:'staff.digest'});
  if (options.load && options.record) {
   const plan=decide(await options.load());
   if ('skipped' in plan) return plan;

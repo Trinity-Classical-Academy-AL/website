@@ -257,6 +257,7 @@ export async function createWebsiteTourRequest(input: {
 	await notifyStaff(
 		'New tour request',
 		[`Name: ${input.parentName}`, `Email: ${input.email}`, `Phone: ${input.phone}`, `Tour: ${input.tourDate}`, `Grades: ${input.grades.join(', ') || '—'}`, `Message: ${input.message || '—'}`].join('\n'),
+		{ kind: 'staff.tour-request' },
 	);
 	return { ok: true, request };
 }
@@ -339,7 +340,7 @@ export async function createInterest(input: { name: string; email: string; phone
 		values (${id}, ${input.name}, ${input.email}, ${input.phone}, ${input.pagePath}, ${input.message})
 	`;
 	await logActivity('interest', `${input.name} left an interest note`);
-	await notifyStaff('New interest note', [`Name: ${input.name}`, `Email: ${input.email}`, `Phone: ${input.phone || '—'}`, `Page: ${input.pagePath}`, `Message: ${input.message || '—'}`].join('\n'));
+	await notifyStaff('New interest note', [`Name: ${input.name}`, `Email: ${input.email}`, `Phone: ${input.phone || '—'}`, `Page: ${input.pagePath}`, `Message: ${input.message || '—'}`].join('\n'), { kind: 'staff.interest-note' });
 	const rows = await listInterest('');
 	return rows.find((row) => row.id === id)!;
 }
@@ -711,6 +712,7 @@ export async function inviteStaff(emailInput: string): Promise<'granted' | 'invi
 			to: email,
 			subject: 'Admin access on TCA Portal',
 			text: `Admin access was added to your TCA Portal account. Sign in to open Admin.\n\n${portalOrigin()}`,
+			template: 'access.admin-granted',
 		});
 		return 'granted';
 	}
@@ -724,6 +726,7 @@ export async function inviteStaff(emailInput: string): Promise<'granted' | 'invi
 		to: email,
 		subject: 'You’re invited to TCA Portal',
 		text: `You’re invited to TCA Portal. Sign in with this email to finish creating your account.\n\n${portalOrigin()}`,
+		template: 'access.admin-invited',
 	});
 	return 'invited';
 }
@@ -783,8 +786,9 @@ export async function bookTour(input: { familyId: string; familyName: string; em
 		to: input.email,
 		subject: 'Your Trinity tour is booked',
 		text: `Hello ${input.familyName},\n\nYou are booked for the campus tour on ${input.tourDate}, 9:00–10:00 AM, for ${input.headCount}.\n${CAMPUS}\n\nTo change plans, cancel the booking in the family portal and choose another date.`,
+		template: 'tour.booked-legacy',
 	});
-	await notifyStaff('New tour booking', `${input.familyName} (${input.email}) booked ${input.headCount} for ${input.tourDate}.`);
+	await notifyStaff('New tour booking', `${input.familyName} (${input.email}) booked ${input.headCount} for ${input.tourDate}.`, { kind: 'staff.tour-booking-legacy' });
 	return { ok: true };
 }
 
@@ -838,7 +842,7 @@ export async function askQuestion(familyId: string, familyName: string, email: s
 	await dbReady();
 	await db()`insert into questions (id, family_id, body) values (${randomUUID()}, ${familyId}, ${body})`;
 	await logActivity('question', `${familyName} asked a question`);
-	await notifyStaff('New family question', `${familyName} (${email}) asked:\n\n${body}`);
+	await notifyStaff('New family question', `${familyName} (${email}) asked:\n\n${body}`, { kind: 'staff.family-question' });
 }
 
 export async function listQuestions(query: string, familyId?: string): Promise<QuestionRow[]> {
@@ -1013,10 +1017,10 @@ export async function setRsvp(input: { eventId: string; familyId: string; family
 	if (result.previous === null) {
 		await logActivity('rsvp', `${input.familyName} RSVPed ${input.headCount} for ${input.eventTitle}`);
 		await sendTemplate('event.rsvp', await routeEmail(input.familyId, 'tours', input.email), { name: input.familyName, people: input.headCount, event: input.eventTitle, link: `${portalOrigin()}/events` });
-		await notifyStaff('New RSVP', `${input.familyName} (${input.email}) RSVPed ${input.headCount} for ${input.eventTitle}.`);
+		await notifyStaff('New RSVP', `${input.familyName} (${input.email}) RSVPed ${input.headCount} for ${input.eventTitle}.`, { kind: 'staff.rsvp-new' });
 	} else if (result.previous !== input.headCount) {
 		await logActivity('rsvp', `${input.familyName} changed their RSVP for ${input.eventTitle} from ${result.previous} to ${input.headCount}`);
-		await notifyStaff('RSVP changed', `${input.familyName} (${input.email}) changed their RSVP for ${input.eventTitle} from ${result.previous} to ${input.headCount}.`);
+		await notifyStaff('RSVP changed', `${input.familyName} (${input.email}) changed their RSVP for ${input.eventTitle} from ${result.previous} to ${input.headCount}.`, { kind: 'staff.rsvp-changed' });
 	}
 	return { ok: true };
 }

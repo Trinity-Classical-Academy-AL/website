@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { db, dbReady } from './db.ts';
 import { isLocalDev } from './dev/local-guard.ts';
+import type { StaffAlertKind } from './email-kinds.ts';
 
 export type EmailResult = { delivered: boolean; reason?: string };
 
@@ -31,11 +32,31 @@ export function interviewRequestUrl(): string {
 	return process.env.INTERVIEW_FORM === 'portal' ? '/interview' : FORMALOO_APPLY_URL;
 }
 
-/** Record one attempt; logging never blocks or breaks a send. */
-async function logEmail(input: { to: string; subject: string; template?: string }, fingerprint: string, result: EmailResult): Promise<void> {
+/** Bodies are kept for the audit log, cut to this many characters each so the table stays lean. */
+export const EMAIL_BODY_CAP = 100_000;
+const capBody = (value?: string) => (value ? value.slice(0, EMAIL_BODY_CAP) : null);
+
+export type EmailLogEntry = {
+	template: string; to: string; subject: string; fingerprint?: string; delivered: boolean; reason?: string;
+	resendId?: string; text?: string; html?: string;
+};
+
+/**
+ * Record one attempt in email_log. Logging never blocks or breaks a send: any failure is
+ * written to the console only. If the audit columns can't be written (an older schema), the
+ * row is still logged without them.
+ */
+export async function recordEmail(entry: EmailLogEntry): Promise<void> {
 	try {
 		await dbReady();
-		await db()`insert into email_log (template, recipient, subject, fingerprint, delivered, reason) values (${input.template ?? ''}, ${input.to}, ${input.subject.slice(0, 300)}, ${fingerprint}, ${result.delivered}, ${result.reason ?? ''})`;
+		const subject = entry.subject.slice(0, 300), reason = entry.reason ?? '', fingerprint = entry.fingerprint ?? '';
+		try {
+			await db()`insert into email_log (template, recipient, subject, fingerprint, delivered, reason, resend_id, body_text, body_html)
+				values (${entry.template}, ${entry.to}, ${subject}, ${fingerprint}, ${entry.delivered}, ${reason}, ${entry.resendId || null}, ${capBody(entry.text)}, ${capBody(entry.html)})`;
+		} catch (error) {
+			console.error('[email] could not log the full entry; logging without the body', error);
+			await db()`insert into email_log (template, recipient, subject, fingerprint, delivered, reason) values (${entry.template}, ${entry.to}, ${subject}, ${fingerprint}, ${entry.delivered}, ${reason})`;
+		}
 	} catch (error) { console.error('[email] could not log', error); }
 }
 
@@ -48,14 +69,27 @@ async function sentJustNow(to: string, fingerprint: string): Promise<boolean> {
 	} catch { return false; }
 }
 
-export async function sendEmail(input: { to: string; subject: string; text: string; html?: string; replyTo?: string; template?: string }): Promise<EmailResult> {
+/**
+ * Send one email through Resend and log it. `template` names what this email is (a catalog key
+ * or a key from email-kinds.ts) so the audit log can label and count it; it is required.
+ */
+export async function sendEmail(input: { to: string; subject: string; text: string; html?: string; replyTo?: string; template: string }): Promise<EmailResult> {
 	const fingerprint = createHash('sha256').update(`${input.subject}\n${input.text}`).digest('hex').slice(0, 32);
-	const result = await deliver(input, fingerprint);
-	await logEmail(input, fingerprint, result);
+	if (!input.template) console.warn('[email] sendEmail called without a template key', input.subject);
+	const { resendId, ...result } = await deliver(input, fingerprint);
+	await recordEmail({ template: input.template ?? '', to: input.to, subject: input.subject, fingerprint, delivered: result.delivered, reason: result.reason, resendId, text: input.text, html: input.html });
 	return result;
 }
 
-async function deliver(input: { to: string; subject: string; text: string; html?: string; replyTo?: string }, fingerprint: string): Promise<EmailResult> {
+/** Resend's message id from a 2xx response body ({ id }); '' when it can't be read. */
+async function resendMessageId(response: Response): Promise<string> {
+	try {
+		const body = JSON.parse(await response.text()) as { id?: unknown };
+		return typeof body?.id === 'string' ? body.id.slice(0, 200) : '';
+	} catch { return ''; }
+}
+
+async function deliver(input: { to: string; subject: string; text: string; html?: string; replyTo?: string }, fingerprint: string): Promise<EmailResult & { resendId?: string }> {
 	if (!input.to.trim()) return { delivered: false, reason: 'no-recipient' };
 	if (await sentJustNow(input.to, fingerprint)) return { delivered: false, reason: 'duplicate' };
 	if (isLocalDev()) {
@@ -88,14 +122,15 @@ async function deliver(input: { to: string; subject: string; text: string; html?
 		console.error('[email] Resend rejected the message', response.status, detail.slice(0, 500));
 		return { delivered: false, reason: 'resend-rejected' };
 	}
-	return { delivered: true };
+	const resendId = await resendMessageId(response);
+	return resendId ? { delivered: true, resendId } : { delivered: true };
 }
 
 /**
  * Alert school staff. `except` drops addresses that already got the family's own copy
  * of this news (a staff member booking or cancelling their own tour gets one email, not two).
  */
-export async function notifyStaff(subject: string, text: string, options: { except?: string[] } = {}): Promise<EmailResult> {
+export async function notifyStaff(subject: string, text: string, options: { kind: StaffAlertKind; except?: string[] }): Promise<EmailResult> {
 	const targets = new Set<string>([staffNotifyEmail().toLowerCase()]);
 	try {
 		await dbReady();
@@ -111,9 +146,9 @@ export async function notifyStaff(subject: string, text: string, options: { exce
 	} catch (error) {
 		console.error('[email] Could not read admin alert addresses', error);
 	}
-	for (const address of options.except ?? []) for (const email of address.split(',')) targets.delete(email.trim().toLowerCase());
+	for (const address of options?.except ?? []) for (const email of address.split(',')) targets.delete(email.trim().toLowerCase());
 	let result: EmailResult = { delivered: false };
-	for (const to of targets) result = await sendEmail({ to, subject, text });
+	for (const to of targets) result = await sendEmail({ to, subject, text, template: options?.kind ?? '' });
 	const webhook = process.env.SCHOOL_NOTIFY_WEBHOOK_URL;
 	if (webhook && isLocalDev()) {
 		console.info(`[dev webhook] ${JSON.stringify({ to: 'school notify webhook', subject })}`);

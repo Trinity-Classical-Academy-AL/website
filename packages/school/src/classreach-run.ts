@@ -42,6 +42,6 @@ async function reportAlert(store: { alertStatus(): Promise<'ok' | 'failing' | nu
 	const previous = await store.alertStatus();
 	const action = classReachAlertAction(previous, ok);
 	await store.saveAlert(ok ? 'ok' : 'failing', reason.slice(0, 500));
-	if (action === 'fail') await notifyStaff('ClassReach sync failed', reason);
-	if (action === 'recovered') await notifyStaff('ClassReach sync recovered', 'The ClassReach sync succeeded after a failure.');
+	if (action === 'fail') await notifyStaff('ClassReach sync failed', reason, { kind: 'staff.classreach-failed' });
+	if (action === 'recovered') await notifyStaff('ClassReach sync recovered', 'The ClassReach sync succeeded after a failure.', { kind: 'staff.classreach-recovered' });
 }

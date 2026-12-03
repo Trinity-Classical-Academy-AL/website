@@ -803,6 +803,12 @@ create table if not exists email_log (
 );
 create index if not exists email_log_recent on email_log (at desc);
 create index if not exists email_log_dedupe on email_log (recipient, fingerprint, at desc);
+-- Audit log (Developer → Emails → Audit log): Resend's message id and the body as sent
+-- (each cut to 100KB). Older rows have none of these.
+alter table email_log add column if not exists resend_id text;
+alter table email_log add column if not exists body_text text;
+alter table email_log add column if not exists body_html text;
+create index if not exists email_log_template_at on email_log (template, at desc);
 -- Custom message groups (Ed Council, room parents): any signed-in person, by email.
 create table if not exists chat_groups (
   id uuid primary key,

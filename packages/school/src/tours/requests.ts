@@ -48,7 +48,7 @@ export async function requestOtherTourTime(input: {
 	const inbox = await routeEmail(input.familyId, 'tours', input.email);
 	await sendTemplate('tour.request-received', inbox, { name, time: otherTime || composed, campus: CAMPUS });
 	// Staff alert (the family gets their own receipt above). One request sends one of each.
-	await notifyStaff(`Tour request from ${name}: propose a time`, `${name} would like to tour: ${otherTime}.\nParty of ${headCount} · ${input.email}${phone ? ` · ${phone}` : ''}${grades.length ? `\nGrades: ${grades.join(', ')}` : ''}${note ? `\nNote: ${note}` : ''}\n\nPropose a time: ${portalOrigin()}/admin/calendar/rsvps?show=reply`, { except: [inbox, input.email] });
+	await notifyStaff(`Tour request from ${name}: propose a time`, `${name} would like to tour: ${otherTime}.\nParty of ${headCount} · ${input.email}${phone ? ` · ${phone}` : ''}${grades.length ? `\nGrades: ${grades.join(', ')}` : ''}${note ? `\nNote: ${note}` : ''}\n\nPropose a time: ${portalOrigin()}/admin/calendar/rsvps?show=reply`, { kind: 'staff.tour-time-request', except: [inbox, input.email] });
 	return { ok: true };
 }
 

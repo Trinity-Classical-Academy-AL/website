@@ -220,7 +220,7 @@ export async function announcementEmailPreview(input: { title: string; body: str
 export async function sendAnnouncementPreview(input: { title: string; body: string; signOff?: string; signedBy?: string; to: string[]; by: string }): Promise<number> {
 	const email = await announcementEmailPreview(input);
 	for (const address of input.to) {
-		await sendEmail({ to: address, subject: `[Preview] ${email.subject}`, text: `Preview from ${input.by}. Not sent to families yet.\n\n${email.text}`, html: email.html });
+		await sendEmail({ to: address, subject: `[Preview] ${email.subject}`, text: `Preview from ${input.by}. Not sent to families yet.\n\n${email.text}`, html: email.html, template: 'announcement.preview' });
 	}
 	return input.to.length;
 }

@@ -554,6 +554,75 @@ export async function markFamilyEnrolled(input: {
 	return { ok: true, enrolled, warnings, changed };
 }
 
+/** The school years a prospective child can be added for: this one and next (next first, the usual case). */
+export function prospectChildYears(today?: string): string[] {
+	const current = schoolYearOf(today);
+	return [shiftSchoolYear(current, 1), current];
+}
+
+/** A prospective family the office may edit children on (admins only; not merged, not enrolled). */
+async function prospectFamily(familyId: string, roles: string[]): Promise<Result> {
+	if (!roles.includes('admin')) return { ok: false, error: 'Only admins can change a family’s children.' };
+	const [family] = await db()`select roles from families where id = ${familyId} and merged_into_id is null`;
+	if (!family) return { ok: false, error: 'That family no longer exists.' };
+	if ((family.roles as string[]).includes('guardian')) return { ok: false, error: 'This family is enrolled. Add a student instead.' };
+	return { ok: true };
+}
+
+const childSummary = (name: string, grade: string, schoolYear: string) => `${name} (${grade === 'K' ? 'Kindergarten' : `grade ${grade}`}, ${schoolYear})`;
+
+/**
+ * Staff add or edit a prospective family's child by hand (Michelle's "Add child"),
+ * the same record an application's children land in, so Mark as enrolled picks
+ * it up. Grade is stored as read by enrollmentGrade ('K', '1'…). Nobody is emailed.
+ */
+export async function saveProspectChild(input: {
+	familyId: string; id?: string; name: string; grade: string; schoolYear: string; by: string; roles: string[]; today?: string;
+}): Promise<Result<{ id: string; changed: boolean }>> {
+	await dbReady();
+	const allowed = await prospectFamily(input.familyId, input.roles);
+	if (!allowed.ok) return allowed;
+	const name = input.name.replace(/\s+/g, ' ').trim().slice(0, 120);
+	if (!name) return { ok: false, error: 'Enter the child’s first name.' };
+	const grade = enrollmentGrade(input.grade);
+	if (!grade) return { ok: false, error: `Choose a grade for ${name}.` };
+	const own = await db()`select id, kind, name, grade, school_year from children where family_id = ${input.familyId}`;
+	const prior = input.id ? own.find((row) => String(row.id) === input.id) : undefined;
+	if (input.id && (!prior || prior.kind !== 'prospective')) return { ok: false, error: 'That child is no longer on this family. Reload and try again.' };
+	const schoolYear = input.schoolYear.trim();
+	if (![...prospectChildYears(input.today), ...(prior ? [String(prior.school_year)] : [])].filter(Boolean).includes(schoolYear)) return { ok: false, error: 'Choose a school year.' };
+	if (own.some((row) => String(row.id) !== input.id && sameName(String(row.name), name))) return { ok: false, error: `${name} is already on this family.` };
+	if (prior) {
+		const changed = String(prior.name) !== name || String(prior.grade) !== grade || String(prior.school_year) !== schoolYear;
+		if (!changed) return { ok: true, id: input.id!, changed: false };
+		await db()`update children set name = ${name}, grade = ${grade}, school_year = ${schoolYear} where id = ${input.id!} and family_id = ${input.familyId} and kind = 'prospective'`;
+		await logFamilyActivity(input.familyId, 'note', input.by, `Changed child ${childSummary(String(prior.name), enrollmentGrade(String(prior.grade)) || String(prior.grade) || '?', String(prior.school_year) || '?')} to ${childSummary(name, grade, schoolYear)}. No email sent.`);
+		return { ok: true, id: input.id!, changed: true };
+	}
+	const id = randomUUID();
+	await db()`insert into children (id, family_id, kind, name, grade, school_year, position)
+		values (${id}, ${input.familyId}, 'prospective', ${name}, ${grade}, ${schoolYear}, (select coalesce(max(position) + 1, 0) from children where family_id = ${input.familyId}))`;
+	await logFamilyActivity(input.familyId, 'note', input.by, `Added child ${childSummary(name, grade, schoolYear)}. No email sent.`);
+	return { ok: true, id, changed: true };
+}
+
+/** Remove a prospective child staff added (or one no application still lists). Nobody is emailed. */
+export async function removeProspectChild(input: { familyId: string; id: string; by: string; roles: string[] }): Promise<Result> {
+	await dbReady();
+	const allowed = await prospectFamily(input.familyId, input.roles);
+	if (!allowed.ok) return allowed;
+	const [child] = await db()`select id, name, grade, school_year from children where id = ${input.id} and family_id = ${input.familyId} and kind = 'prospective'`;
+	if (!child) return { ok: false, error: 'That child is no longer on this family. Reload and try again.' };
+	const [used] = await db()`
+		select exists (select 1 from enrollments where child_id = ${input.id}) as enrolled,
+			exists (select 1 from applications where child_id = ${input.id} or students @> ${db().json([{ childId: input.id }])}::jsonb) as applied`;
+	if (used.applied) return { ok: false, error: `${child.name} is on an application. Remove them from the application instead.` };
+	if (used.enrolled) return { ok: false, error: `${child.name} has an enrollment record and can’t be removed here.` };
+	await db()`delete from children where id = ${input.id} and family_id = ${input.familyId} and kind = 'prospective'`;
+	await logFamilyActivity(input.familyId, 'note', input.by, `Removed child ${childSummary(String(child.name), enrollmentGrade(String(child.grade)) || String(child.grade) || '?', String(child.school_year) || '?')}. No email sent.`);
+	return { ok: true };
+}
+
 /** Enrollment status per child and school year for a family ("childId|year" → status). */
 export async function familyEnrollments(familyId: string): Promise<Map<string, string>> {
 	await dbReady();

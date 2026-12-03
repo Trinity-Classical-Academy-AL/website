@@ -67,6 +67,7 @@ jobs:
           node tests/e2e/sheets.playwright.mjs
           node tests/e2e/sidebar-areas.playwright.mjs
           node tests/e2e/documents-ia.playwright.mjs
+          node tests/e2e/documents-visibility.playwright.mjs
           DEV_LOCAL=1 node tests/e2e/incoming.playwright.mjs
           node tests/e2e/verified-email.playwright.mjs
           node tests/e2e/emails-audit.playwright.mjs

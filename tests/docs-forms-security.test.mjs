@@ -14,7 +14,8 @@ test('document downloads are checked against the signed-in family', () => {
 		assert.match(route, /private, no-store/);
 	}
 	// readDocumentBytes checks the shared rule; a family file is that household's alone.
-	assert.match(data, /canSee\(fileOf\(doc\), viewerOf\(family/);
+	// Signed out (family null) is a viewer of null: Public files only.
+	assert.match(data, /canSee\(fileOf\(doc\), family \? viewerOf\(family, await familyStudents\(family\.id\)\) : null\)/);
 	assert.match(rule, /doc\.familyId === viewer\.id/);
 });
 

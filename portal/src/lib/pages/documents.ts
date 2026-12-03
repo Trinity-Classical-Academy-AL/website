@@ -3,10 +3,17 @@ import { runActions, redirectOnSuccess, toastFrom } from '../actions.ts';
 import { csrfToken } from '../security.ts';
 import { saveFormAction, GRADES } from './forms.ts';
 import {
-	createDoc, deleteSchoolDocument, listAdminDocuments, listDocs, listFamilies, saveSchoolDocument, versionName,
-	categoryLabel, categoryValue, visibilityLabel, formatTag, CATEGORY_LABELS, DOC_CATEGORIES, PAGE_CATEGORY, VISIBILITY_OPTIONS,
-	type DocKind,
+	createDoc, deleteSchoolDocument, documentRecipientCounts, listAdminDocuments, listDocs, listFamilies, saveSchoolDocument, versionName,
+	categoryLabel, categoryValue, visibilityLabel, formatTag, fileAudience, recipientsPhrase, CATEGORY_LABELS, DOC_CATEGORIES, PAGE_CATEGORY, VISIBILITY_OPTIONS,
+	type DocKind, type RecipientCount,
 } from '@tca/school';
+
+/** "4-2" in the address after an emailed publish: 4 families and 2 staff. */
+export const emailedParam = (count: RecipientCount) => `${count.families}-${count.staff}`;
+export function emailedToast(value: string | null): string {
+	const [families, staff] = String(value ?? '').split('-').map((part) => Math.max(0, Number(part) || 0));
+	return families + staff ? ` Emailed ${recipientsPhrase({ families, staff })}.` : ' No one is emailed.';
+}
 
 /** One row of the admin list: a written document (page) or an uploaded file, read from either table. */
 export type DocRow = {
@@ -51,13 +58,13 @@ export async function loadDocuments(Astro: AstroGlobal, family: NonNullable<Astr
 		fallback: async (form) => {
 			const file = form.get('file');
 			const upload = file instanceof File && file.size ? { bytes: new Uint8Array(await file.arrayBuffer()), name: file.name, contentType: file.type || 'application/pdf' } : undefined;
-			const audience = String(form.get('audience') ?? 'everyone');
+			const audience = fileAudience(form.get('audience'));
 			const publish = String(form.get('publish') ?? '') === 'yes';
 			const result = await saveSchoolDocument({
 				id: String(form.get('id') ?? '') || undefined,
 				title: String(form.get('title') ?? ''),
 				category: categoryValue(String(form.get('category') ?? 'Letters')),
-				audience: audience === 'grade' || audience === 'family' ? audience : 'everyone',
+				audience,
 				grade: String(form.get('grade') ?? ''),
 				familyId: String(form.get('familyId') ?? ''),
 				publish,
@@ -65,13 +72,17 @@ export async function loadDocuments(Astro: AstroGlobal, family: NonNullable<Astr
 				email: publish && form.get('email') === 'on',
 				file: upload,
 			});
-			return redirectOnSuccess(result, (saved) => `/admin/documents?${publish ? 'saved' : 'drafted'}=${saved.id}`);
+			return redirectOnSuccess(result, (saved) => `/admin/documents?${publish ? 'saved' : 'drafted'}=${saved.id}${saved.emailed ? `&emailed=${emailedParam(saved.emailed)}` : ''}`);
 		},
 	});
 	if ('redirect' in actionResult) return Astro.redirect(actionResult.redirect, actionResult.status);
 	const { error, fields } = actionResult;
 	const uploading = params.get('sheet') === 'upload' || params.has('doc');
-	const [pages, files, families] = await Promise.all([listDocs(), listAdminDocuments(), uploading ? listFamilies('') : Promise.resolve([])]);
+	// The upload sheet shows the exact number an opt-in email would reach, per choice.
+	const [pages, files, families, recipients] = await Promise.all([
+		listDocs(), listAdminDocuments(), uploading ? listFamilies('') : Promise.resolve([]),
+		uploading ? documentRecipientCounts('file', GRADES) : Promise.resolve(null),
+	]);
 
 	const rows: DocRow[] = [
 		...pages.map((doc): DocRow => ({
@@ -100,9 +111,9 @@ export async function loadDocuments(Astro: AstroGlobal, family: NonNullable<Astr
 	const editing = files.find((doc) => doc.id === params.get('doc'));
 	// A post goes to the sheet's own URL, so a failed one reopens the same sheet.
 	const sheet = params.get('sheet');
-	const toast = toastFrom(Astro.url, { saved: 'Document published.', drafted: 'Draft saved.', removed: 'Document deleted.' });
+	const toast = toastFrom(Astro.url, { saved: (_value, url) => `Document published.${url.searchParams.has('emailed') ? emailedToast(url.searchParams.get('emailed')) : ''}`, drafted: 'Draft saved.', removed: 'Document deleted.' });
 	return {
-		family, csrf, error, fields, rows, shown, categories, category, families, editing, sheet, toast,
+		family, csrf, error, fields, rows, shown, categories, category, families, editing, sheet, toast, recipients,
 		grades: GRADES, fileCategories: DOC_CATEGORIES, pageCategory: PAGE_CATEGORY, visibility: VISIBILITY_OPTIONS,
 		highlight: params.get('saved') || params.get('drafted') || '',
 	};

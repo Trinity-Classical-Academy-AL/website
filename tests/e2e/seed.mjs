@@ -114,6 +114,25 @@ const calendarDoc = await fileDoc(`Spring calendar ${stamp}`, 'Calendars', 'ever
 const supplyDoc = await fileDoc(`3rd grade supplies ${stamp}`, 'Supply lists', 'grade', '3', true);
 const draftDoc = await fileDoc(`Draft letter ${stamp}`, 'Forms and info', 'everyone', '', false);
 for (const item of [calendarDoc, supplyDoc, draftDoc]) if (!item.ok) throw new Error(item.error);
+// The visibility ladder (documents-visibility): a Public handbook (with a staff note from its draft
+// that must never reach readers), a Public file, and a Staff only file. Nothing here emails.
+const publicNote = `Public draft note ${stamp}`;
+const publicHandbook = await published(`Public handbook ${stamp}`, 'public', publicNote);
+const publicFile = await fileDoc(`Public calendar ${stamp}`, 'Calendars', 'public', '', true);
+const publicDraftFile = await fileDoc(`Public draft file ${stamp}`, 'Letters', 'public', '', false);
+const staffFile = await fileDoc(`Staff schedule ${stamp}`, 'Letters', 'staff', '', true);
+for (const item of [publicFile, publicDraftFile, staffFile]) if (!item.ok) throw new Error(item.error);
+// Written drafts to publish from the review page: a Public one (closed to readers until then) and a
+// Staff only one (published with "Email staff" ticked).
+async function draftWith(title, audience) {
+	const doc = await createDoc({ title, description: '', audience, by: office.email });
+	if (!doc.ok) throw new Error(doc.error);
+	const section = await saveDocSection({ versionId: doc.versionId, title: 'Welcome', body: `${title}: the first section.`, by: office.email });
+	if (!section.ok) throw new Error(section.error);
+	return doc;
+}
+const publicDraftDoc = await draftWith(`Public draft handbook ${stamp}`, 'public');
+const staffMailDraft = await draftWith(`Staff memo ${stamp}`, 'staff');
 
 // Local fixtures: tour reads no longer create dates at runtime.
 const tourSlot = await addTourSlot({ date: '2028-05-21', start: '10:00', end: '11:00', capacity: 12, capacityUnit: 'people', published: true });
@@ -164,6 +183,14 @@ const seed = {
 	office,
 	privateDoc: privateDoc.id,
 	publicDoc: publicDoc.id,
+	publicHandbook: publicHandbook.slug,
+	publicHandbookVersion: publicHandbook.versionId,
+	publicNote,
+	publicFile: publicFile.id,
+	publicDraftFile: publicDraftFile.id,
+	publicDraftDoc: publicDraftDoc.slug,
+	staffMailDraft: staffMailDraft.slug,
+	staffFile: staffFile.id,
 	cookies: {
 		ada: issueFamilySession(ada.id, ada.email),
 		bea: issueFamilySession(bea.id, bea.email),

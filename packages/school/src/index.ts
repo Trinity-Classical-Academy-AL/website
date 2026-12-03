@@ -126,7 +126,7 @@ export {
 	remindForm,
 	saveAssignment,
 	saveSchoolDocument,
-	documentRecipients,
+	publicFileExists,
 	saveSchoolForm,
 	trackerCsv,
 	websiteEvents,
@@ -193,5 +193,6 @@ export { CAMPUS } from './campus.ts';
 export { familyTimeline, type FamilyTimelineRow } from './family-timeline.ts';
 export * from './school-docs.ts';
 // canSee is also the events rule (data.ts): import the document one as canSeeDocument, or from '@tca/school/document-access'.
-export { canSee as canSeeDocument, inReadingList, visibilityLabel, VISIBILITY_OPTIONS, DOC_CATEGORIES, CATEGORY_LABELS, PAGE_CATEGORY, categoryLabel, categoryValue, formatTag, ADMINS_SEE_EVERYTHING, type DocKind, type DocViewer, type AccessDoc, type DocCategoryLabel } from './document-access.ts';
+export { recipientPool, documentRecipientCounts, notifyDocument, type RecipientCounts } from './document-notify.ts';
+export { canSee as canSeeDocument, inReadingList, visibilityLabel, VISIBILITY_OPTIONS, isPublic, isStaffOnly, readersSentence, publishSentence, emailChoiceLabel, recipientsPhrase, pickRecipients, recipientCount, pageAudience, fileAudience, type RecipientCount, DOC_CATEGORIES, CATEGORY_LABELS, PAGE_CATEGORY, categoryLabel, categoryValue, formatTag, ADMINS_SEE_EVERYTHING, type DocKind, type DocViewer, type AccessDoc, type DocCategoryLabel } from './document-access.ts';
 export { renderMarkdown, markdownToPlain, slugify, diffText, diffHtml, docPlainText, findQuote, quoteIndexes, normalizeSpace, type DiffPart } from './doc-text.ts';

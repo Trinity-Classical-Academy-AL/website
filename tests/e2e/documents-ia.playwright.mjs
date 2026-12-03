@@ -115,7 +115,8 @@ try {
 		const write = page.locator('.ssheet:visible');
 		await write.waitFor();
 		assert.deepEqual(await texts(write.locator('.field > .lbl, .field > legend.lbl')), ['Title', 'Category', 'Who can see it']);
-		assert.deepEqual(await texts(write.locator('.doc-vis .chip')), ['Families and staff', 'Staff only']);
+		assert.deepEqual(await texts(write.locator('.doc-vis .chip')), ['Public', 'Families and staff', 'Staff only']);
+		assert.equal(await write.locator('.doc-vis input[value="families"]').isChecked(), true, 'new documents start at Families and staff, never Public');
 		assert.ok(await write.getByText('Admins always see everything.').isVisible());
 		assert.equal(await write.locator('select[disabled] option').innerText(), 'Handbooks & policies');
 		await noOverflow(page, `write sheet ${width}`);
@@ -124,7 +125,7 @@ try {
 			const title = `Field trip policy ${Date.now()}`;
 			await write.locator('input[name="title"]').fill(title);
 			await write.locator('.chip', { hasText: 'Staff only' }).click();
-			assert.ok(await write.getByText('Teachers and admins. Families can’t see it.').isVisible(), 'helper follows the choice');
+			assert.ok(await write.getByText('Teachers and admins, after signing in. Families cannot see it.').isVisible(), 'helper follows the choice');
 			await write.getByRole('button', { name: 'Create draft' }).click();
 			await urlLike(page, /\/staff\/documents\/field-trip-policy/);
 			await hydrated(page);
@@ -139,7 +140,8 @@ try {
 		const upload = page.locator('.ssheet:visible');
 		await upload.waitFor();
 		assert.deepEqual(await texts(upload.locator('.field > .lbl, .field > legend.lbl')), ['File', 'Title', 'Category', 'Who can see it']);
-		assert.deepEqual(await texts(upload.locator('.doc-vis .chip')), ['Families and staff', 'One grade', 'One family']);
+		assert.deepEqual(await texts(upload.locator('.doc-vis .chip')), ['Public', 'Families and staff', 'Staff only', 'One grade', 'One family']);
+		assert.equal(await upload.locator('.doc-vis input[value="everyone"]').isChecked(), true, 'uploads start at Families and staff');
 		assert.deepEqual(await texts(upload.locator('select[name="category"] option')), ['Handbooks & policies', 'Calendars', 'Supply lists', 'Report cards', 'Letters', 'General info']);
 		assert.ok(await upload.getByText('Admins always see everything.').isVisible());
 		assert.equal(await upload.locator('select[name="grade"]').isVisible(), false, 'grade only for One grade');
@@ -161,6 +163,8 @@ try {
 			// Publish it: now the toast says so.
 			await saved.click();
 			await urlLike(page, /doc=/);
+			// The sheet states who can read it and that no one is emailed (the box is off).
+			assert.equal(await page.locator('.ssheet:visible [data-publish-sentence]').innerText(), 'Every family and all staff can read it after signing in. No one is emailed.');
 			await page.locator('.ssheet:visible').getByRole('button', { name: 'Publish' }).click();
 			await page.locator('.toast', { hasText: 'Document published.' }).waitFor();
 		}
@@ -263,7 +267,8 @@ try {
 		assert.match(all, /Spring calendar/, 'Families and staff files reach teachers');
 		assert.match(all, /Family handbook/);
 		assert.match(all, /Student handbook/);
-		assert.doesNotMatch(all, /Ada report card|3rd grade supplies|Draft letter/);
+		assert.doesNotMatch(all, /Ada report card|Draft letter/);
+		assert.match(all, /3rd grade supplies/, 'One grade: those families plus staff');
 		assert.equal(await page.locator('.shell-d .doc-group', { hasText: 'For your family' }).count(), 0);
 		const policy = page.locator(`.shell-d a.doc-row[href="/documents/${seed.staffPolicy}"]`);
 		assert.match(await policy.innerText(), /Staff only/);
@@ -273,13 +278,13 @@ try {
 		await context.close();
 	}
 
-	// 6. Prospects read none of it, written or uploaded.
+	// 6. Prospects read none of the families' documents, written or uploaded (Public only: documents-visibility).
 	{
 		const { context, page } = await open('pat');
 		assert.equal((await context.request.get(`${base}/documents/${seed.studentHandbook}`)).status(), 404);
 		assert.equal((await context.request.get(`${base}/documents/file/${seed.calendarDoc}`)).status(), 404);
 		await visit(page, '/documents');
-		assert.match(await page.locator('.shell-d').innerText(), /No documents yet/);
+		assert.doesNotMatch(await page.locator('.shell-d').innerText(), /Student handbook|Spring calendar|Family handbook|Staff conduct policy/);
 		await context.close();
 	}
 

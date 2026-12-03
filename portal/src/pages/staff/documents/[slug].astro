@@ -7,6 +7,8 @@ import PortalLayout from '../../../layouts/PortalLayout.astro';
 import { RouteTabs } from '../../../components/RouteTabs.tsx';
 import DocText from '../../../components/pages/docs/DocText.astro';
 import CommentRail from '../../../components/pages/docs/CommentRail.astro';
+import PublishEmail from '../../../components/pages/documents/PublishEmail.astro';
+import { publishSentence, visibilityLabel, ADMINS_SEE_EVERYTHING } from '@tca/school/document-access';
 import { formatChicago, versionName } from '@tca/school';
 import { loadDocReview } from '../../../lib/pages/doc-review.ts';
 import { AREA_COOKIE, documentsHome } from '../../../lib/nav.ts';
@@ -23,7 +25,7 @@ const family = Astro.locals.family;
 if (!family) return Astro.redirect('/');
 const page = await loadDocReview(Astro, family);
 if (page instanceof Response) return page;
-const { csrf, admin, editable, commenting, doc, versions, version, draft, published, sections, threads, counts, filter, changes, removed, href, edit, editingSection, confirm, toast, error, active, focus, labeling } = page;
+const { csrf, admin, editable, commenting, doc, versions, version, draft, published, sections, threads, counts, filter, changes, removed, href, edit, editingSection, confirm, toast, error, active, focus, labeling, recipients, visibilityOptions } = page;
 // Back to the list of the area they're in: Admin's one list, or Teacher's review list.
 const home = documentsHome((Astro.locals.roles ?? family.roles) as string[], Astro.cookies.get(AREA_COOKIE)?.value);
 const STATUS = { draft: 'Draft', published: 'Published', archived: 'Archived' } as const;
@@ -60,6 +62,8 @@ const when = !version ? '' : version.status === 'draft' ? `Started ${formatChica
 					<span>{versionName(version)}</span><span>{when}</span>{source && <span>From {versionName(source)}</span>}
 					{version.label && <span class="sd-vlabel">{version.label}</span>}
 					{admin && <a class="sd-act" href={href({ label: '1' })}>{version.label ? 'Edit label' : 'Add label'}</a>}
+					<span data-doc-visibility>{visibilityLabel({ kind: 'page', audience: doc.audience })}</span>
+					{admin && <a class="sd-act" href={href({ confirm: 'visibility' })}>Who can see it</a>}
 				</p>
 			)}
 			{!commenting && (
@@ -90,11 +94,29 @@ const when = !version ? '' : version.status === 'draft' ? `Started ${formatChica
 	{editable && version && (
 		<ConfirmDialog slot="overlay" overlay={{ hidden: confirm !== 'publish' }} dialog={{ class: 'dlg sd-dlg', role: 'alertdialog' }} openUrl={href({ confirm: 'publish' })} closeUrl={href()}>
 			<h2 class="h2">Publish {versionName(version)} of {doc.title}?</h2>
-			<p class="soft">{doc.audience === 'staff' ? 'Staff' : 'Families and staff'} see it right away{published ? ` and ${versionName(published)} is archived` : ''}. No one is emailed.</p>
-			{counts.open > 0 && <p class="soft">{counts.open} {counts.open === 1 ? 'comment is' : 'comments are'} still open.</p>}
 			<form method="post">
+				<p class="soft" data-publish-sentence>{publishSentence({ kind: 'page', audience: doc.audience }, null)}</p>
+				{published && <p class="soft">{versionName(published)} is archived.</p>}
+				{counts.open > 0 && <p class="soft">{counts.open} {counts.open === 1 ? 'comment is' : 'comments are'} still open.</p>}
 				<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="publish" /><input type="hidden" name="version" value={version.id} />
+				{recipients && <PublishEmail kind="page" counts={recipients} audience={doc.audience} />}
 				<div class="acts"><a class="btn btn-s" href={href()}>Cancel</a><button class="btn btn-p" data-busy="Publishing…">Publish</button></div>
+			</form>
+		</ConfirmDialog>
+	)}
+	{admin && (
+		<ConfirmDialog slot="overlay" overlay={{ hidden: confirm !== 'visibility' }} dialog={{ class: 'dlg sd-dlg', role: 'dialog', 'aria-label': 'Who can see it' }} openUrl={href({ confirm: 'visibility' })} closeUrl={href()}>
+			<h2 class="h2">Who can see {doc.title}?</h2>
+			<form method="post">
+				<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="visibility" />{version && <input type="hidden" name="version" value={version.id} />}
+				<fieldset class="field field-reset doc-vis">
+					<legend class="lbl">Who can see it</legend>
+					<div class="chips">{visibilityOptions.map((option) => <label class="chip"><input type="radio" name="audience" value={option.value} checked={option.value === doc.audience} />{option.label}</label>)}</div>
+					<ul class="doc-vis-hints">{visibilityOptions.map((option) => <li class="hint" data-vis={option.value}>{option.hint}</li>)}</ul>
+					<p class="hint doc-vis-admins">{ADMINS_SEE_EVERYTHING}</p>
+				</fieldset>
+				<p class="soft">Only the published version is ever shown to readers. Changing this emails no one.</p>
+				<div class="acts"><a class="btn btn-s" href={href()}>Cancel</a><button class="btn btn-p" data-busy="Saving…">Save</button></div>
 			</form>
 		</ConfirmDialog>
 	)}

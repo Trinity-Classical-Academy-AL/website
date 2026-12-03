@@ -1,6 +1,20 @@
 import { defineMiddleware } from 'astro:middleware';
-import { getFamily, readFamilySession, sessionAccess, withDatabaseTiming } from '@tca/school';
+import { getFamily, publicDocExists, publicFileExists, readFamilySession, sessionAccess, withDatabaseTiming } from '@tca/school';
 import { originOk, rememberNext, landingAfterAuth, signInRedirect, studentPathAllowed, wantsTour } from './lib/security.ts';
+
+/**
+ * Public documents open without sign-in: a written one's reader (/documents/<slug>) and an uploaded
+ * file (/documents/file/<id>), GET only, and only while that document is published and Public.
+ * Anything else at those paths (Families and staff, Staff only, a draft, or no such document) goes
+ * to sign-in exactly as before, so a signed-out visitor learns nothing about it.
+ */
+async function publicDocumentPath(path: string): Promise<boolean> {
+	const file = /^\/documents\/file\/([^/]+)$/.exec(path);
+	if (file) return publicFileExists(decodeURIComponent(file[1]));
+	const page = /^\/documents\/([^/]+)$/.exec(path);
+	if (page && page[1] !== 'file') return publicDocExists(decodeURIComponent(page[1]));
+	return false;
+}
 
 const OPEN = new Set(['/', '/signup', '/password', '/sent', '/verify', '/setup', '/forgot', '/reset', '/reset-expired', '/google-unavailable', '/sign-out', '/interested', '/interview', '/teach', '/health', '/classreach/ingest', '/auth/google', '/auth/google/callback']);
 
@@ -44,7 +58,8 @@ const handleRequest = defineMiddleware(async (context, next) => {
 		rememberNext(context.cookies, context.url.protocol === 'https:', context.url.searchParams.get('next'));
 	}
 	const publicTour = path === '/tour' && context.request.method === 'GET';
-	if (!family && !OPEN.has(path) && !path.startsWith('/rsvp/') && !path.startsWith('/auth/') && !publicTour) {
+	const publicDoc = !family && context.request.method === 'GET' && path.startsWith('/documents/') && await publicDocumentPath(path).catch(() => false);
+	if (!family && !OPEN.has(path) && !path.startsWith('/rsvp/') && !path.startsWith('/auth/') && !publicTour && !publicDoc) {
 		// Data endpoints answer 401; pages go to sign-in and come back to this exact address.
 		if (path.startsWith('/api/') || path.startsWith('/admin/api/')) return Response.json({ error: 'Sign in required.' }, { status: 401 });
 		return context.redirect(signInRedirect(context.url));
@@ -76,7 +91,8 @@ const handleRequest = defineMiddleware(async (context, next) => {
 	if ((path === '/billing' || path.startsWith('/billing/')) && context.locals.access?.studentId) return context.redirect('/no-access');
 	const response = await next();
 	// Session pages must never enter a shared CDN cache. no-cache (not no-store) lets a tap prefetch be reused.
-	if ((family || path.startsWith('/rsvp/')) && response.headers.get('content-type')?.includes('text/html')) {
+	// Public documents too: who can see one can change at any time, so no CDN copy may outlive that.
+	if ((family || path.startsWith('/rsvp/') || publicDoc) && response.headers.get('content-type')?.includes('text/html')) {
 		try {
 			response.headers.set('Cache-Control', 'private, no-cache');
 			response.headers.set('Netlify-CDN-Cache-Control', 'no-store');

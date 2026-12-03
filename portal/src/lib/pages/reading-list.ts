@@ -1,6 +1,6 @@
 import type { AstroGlobal } from 'astro';
 import { familyStudents, listGuardianDocuments, listPublishedDocs, versionName, categoryLabel, formatTag, CATEGORY_LABELS, PAGE_CATEGORY } from '@tca/school';
-import { inReadingList, type DocViewer } from '@tca/school/document-access';
+import { inReadingList, isStaffOnly, type DocViewer } from '@tca/school/document-access';
 
 /** One thing on someone's Documents page: a written document (opens the reader) or a file (opens its preview). */
 export type ReadingItem = {
@@ -26,19 +26,19 @@ export async function loadReadingList(Astro: AstroGlobal, family: NonNullable<As
 	const params = Astro.url.searchParams;
 	const [students, pages, files] = await Promise.all([
 		familyStudents(family.id),
-		listPublishedDocs(['families', 'staff']),
+		listPublishedDocs(['public', 'families', 'staff']),
 		listGuardianDocuments({ id: family.id, roles }),
 	]);
 	const viewer: DocViewer = { id: family.id, roles, grades: students.map((student) => student.grade) };
 	const all: ReadingItem[] = [
 		...pages.filter((doc) => inReadingList({ kind: 'page', audience: doc.audience }, viewer)).map((doc): ReadingItem => ({
-			key: `page-${doc.id}`, kind: 'page', id: doc.id, title: doc.title, tag: 'Page', category: PAGE_CATEGORY, mine: false, staffOnly: doc.audience === 'staff',
+			key: `page-${doc.id}`, kind: 'page', id: doc.id, title: doc.title, tag: 'Page', category: PAGE_CATEGORY, mine: false, staffOnly: isStaffOnly({ kind: 'page', audience: doc.audience }),
 			href: `/documents/${doc.slug}`, updatedAt: doc.version.publishedAt, meta: doc.version.label || versionName(doc.version),
 		})),
 		// listGuardianDocuments already applies inReadingList to files.
 		...files.map((doc): ReadingItem => ({
 			key: `file-${doc.id}`, kind: 'file', id: doc.id, title: doc.title, tag: formatTag({ kind: 'file', contentType: doc.contentType, fileName: doc.fileName }),
-			category: categoryLabel(doc.category), mine: doc.audience === 'family', staffOnly: false,
+			category: categoryLabel(doc.category), mine: doc.audience === 'family', staffOnly: isStaffOnly({ kind: 'file', audience: doc.audience }),
 			href: `/documents?doc=${doc.id}`, updatedAt: doc.updatedAt, meta: size(doc.size),
 			file: { contentType: doc.contentType, fileName: doc.fileName, size: doc.size },
 		})),

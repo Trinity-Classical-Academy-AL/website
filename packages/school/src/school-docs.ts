@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { db, dbReady, type Sql } from './db.ts';
 import type { Result } from './result.ts';
 import { docPlainText, findQuote, quoteIndexes, slugify } from './doc-text.ts';
+import { pageAudience, type PageAudience } from './document-access.ts';
 
 /**
  * School documents with one lifecycle (the Family Handbook, Field Trip Policy, staff
@@ -9,9 +10,10 @@ import { docPlainText, findQuote, quoteIndexes, slugify } from './doc-text.ts';
  * published as often as needed (no school-year coupling; an optional free-text label
  * like "2026–27 School Year" is just metadata). Families read the published version of
  * family documents. Staff comment on passages; admins edit the draft and publish it,
- * which archives the previous version. Nothing here emails.
+ * which archives the previous version. Nothing here emails (an admin's opt-in email at
+ * publish is document-notify.ts, called by the page after publishing).
  */
-export type DocAudience = 'families' | 'staff';
+export type DocAudience = PageAudience;
 export type DocStatus = 'draft' | 'published' | 'archived';
 export type SchoolDoc = { id: string; slug: string; title: string; description: string; audience: DocAudience; createdAt: string; updatedAt: string };
 export type DocSummary = SchoolDoc & { published: DocVersion | null; draft: DocVersion | null; openComments: number };
@@ -38,7 +40,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const doc = (row: Record<string, unknown>): SchoolDoc => ({
 	id: String(row.id), slug: String(row.slug), title: String(row.title), description: String(row.description ?? ''),
-	audience: row.audience === 'staff' ? 'staff' : 'families', createdAt: iso(row.created_at), updatedAt: iso(row.updated_at),
+	audience: pageAudience(row.audience), createdAt: iso(row.created_at), updatedAt: iso(row.updated_at),
 });
 const version = (row: Record<string, unknown>): DocVersion => ({
 	id: String(row.id), documentId: String(row.document_id), number: Number(row.version_number ?? 0), label: String(row.label ?? ''),
@@ -99,7 +101,7 @@ export async function createDoc(input: { title: string; description?: string; au
 	await dbReady();
 	const title = clip(input.title, 160);
 	if (!title) return { ok: false, error: 'Give the document a title.', fields: { title: 'Required' } };
-	const audience: DocAudience = input.audience === 'staff' ? 'staff' : 'families';
+	const audience: DocAudience = pageAudience(input.audience);
 	return db().begin(async (tx) => {
 		const sql = tx as unknown as Sql;
 		const taken = new Set((await sql`select slug from documents`).map((row) => String(row.slug)));
@@ -118,7 +120,15 @@ export async function saveDocDetails(id: string, input: { title: string; descrip
 	await dbReady();
 	const title = clip(input.title, 160);
 	if (!title) return { ok: false, error: 'Give the document a title.', fields: { title: 'Required' } };
-	const rows = await db()`update documents set title = ${title}, description = ${clip(input.description, 500)}, audience = ${input.audience === 'staff' ? 'staff' : 'families'}, updated_at = now() where id = ${id} returning id`;
+	const rows = await db()`update documents set title = ${title}, description = ${clip(input.description, 500)}, audience = ${pageAudience(input.audience)}, updated_at = now() where id = ${id} returning id`;
+	return rows.length ? { ok: true } : { ok: false, error: 'That document is gone.' };
+}
+
+/** Change who can see a document (admins). A standing property: it never emails. */
+export async function setDocAudience(id: string, audience: string): Promise<Result> {
+	await dbReady();
+	if (!UUID.test(id)) return { ok: false, error: 'That document is gone.' };
+	const rows = await db()`update documents set audience = ${pageAudience(audience)}, updated_at = now() where id = ${id} returning id`;
 	return rows.length ? { ok: true } : { ok: false, error: 'That document is gone.' };
 }
 
@@ -141,14 +151,26 @@ export async function docSections(versionId: string): Promise<DocSection[]> {
 	return rows.map(section);
 }
 
-/** What readers see: a document's published version and its sections (no comments). */
+/**
+ * What readers see: a document's published version and its sections. Readers (signed out,
+ * families, everyone on /documents) never get comments: this doesn't touch document_comments
+ * at all, not even to count them, and leaves out who edited each section.
+ */
 export async function publishedDoc(slug: string): Promise<{ doc: SchoolDoc; version: DocVersion; sections: DocSection[] } | null> {
 	const found = await docBySlug(slug);
 	if (!found) return null;
 	const [row] = await db()`select * from document_versions where document_id = ${found.id} and status = 'published'`;
 	if (!row) return null;
-	const sections = (await docSections(String(row.id))).map((item) => ({ ...item, openComments: 0, updatedBy: '' }));
-	return { doc: found, version: version(row), sections };
+	const rows = await db()`select id, version_id, slug, title, sort_order, body_markdown, updated_at from document_sections where version_id = ${String(row.id)} order by sort_order, title`;
+	return { doc: found, version: version(row), sections: rows.map((item) => ({ ...section(item), openComments: 0, updatedBy: '' })) };
+}
+
+/** Is this slug a published Public document? (Signed-out readers: nothing else gets through.) */
+export async function publicDocExists(slug: string): Promise<boolean> {
+	await dbReady();
+	const [row] = await db()`select 1 from documents d join document_versions e on e.document_id = d.id and e.status = 'published'
+		where d.slug = ${String(slug ?? '').slice(0, 80)} and d.audience = 'public'`;
+	return Boolean(row);
 }
 
 /** The published section with this slug, to compare a draft section against. */

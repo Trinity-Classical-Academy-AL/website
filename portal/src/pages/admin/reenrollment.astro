@@ -112,7 +112,7 @@ const toast = toastFrom(Astro.url, {
 					<div class="re-open-f">
 						<label class="field"><span class="lbl">Families answer by</span><input class="inp" type="date" name="deadline" required min={today} /></label>
 						<label class="field"><span class="lbl">Highest grade in {next}</span><select class="inp" name="highest">{GRADES.map((grade) => <option value={grade} selected={grade === suggestedHighest}>{gradeName(grade)}</option>)}</select><span class="mute small">Children past it are marked graduating.</span></label>
-						<label class="field"><span class="lbl">Form (optional)</span><select class="inp" name="form"><option value="">No form</option>{forms.map((item) => <option value={item.id}>{item.title}</option>)}</select>{forms.length === 0 && <span class="mute small"><a href="/admin/documents?tab=forms&sheet=form">Make a form</a> and set “Used for” to Re-enrollment to attach one.</span>}</label>
+						<label class="field"><span class="lbl">Form (optional)</span><select class="inp" name="form"><option value="">No form</option>{forms.map((item) => <option value={item.id}>{item.title}</option>)}</select>{forms.length === 0 && <span class="mute small"><a href="/admin/forms?sheet=form">Make a form</a> and set “Used for” to Re-enrollment to attach one.</span>}</label>
 					</div>
 					<div class="re-open-a"><span class="mute small">{rows.length} {rows.length === 1 ? 'child' : 'children'} in {new Set(rows.map((row) => row.familyId)).size} families</span><button class="btn btn-p" data-busy="Opening…">Open re-enrollment</button></div>
 				</form>

@@ -3,10 +3,13 @@ import PageHeader from '../../components/ui/PageHeader.astro';
 import PortalLayout from '../../layouts/PortalLayout.astro';
 import DocText from '../../components/pages/docs/DocText.astro';
 import { formatChicago, publishedDoc } from '@tca/school';
+import { canSee } from '@tca/school/document-access';
+import { AREA_COOKIE, navSections, resolveArea } from '../../lib/nav.ts';
 
 /**
  * A published document as readers see it: one continuous numbered text with contents,
- * ready to print or save as PDF. Staff documents are for staff and admins only.
+ * ready to print or save as PDF. Who may read it is the shared rule (canSee): Families and staff
+ * documents for guardians, staff and students; Staff only for staff; admins everything.
  */
 export const prerender = false;
 const family = Astro.locals.family;
@@ -14,12 +17,14 @@ if (!family) return Astro.redirect('/');
 const roles = (Astro.locals.roles ?? family.roles) as string[];
 const found = await publishedDoc(String(Astro.params.slug ?? ''));
 const staff = roles.includes('staff') || roles.includes('admin');
-if (!found || (found.doc.audience === 'staff' && !staff)) return new Response(null, { status: 404 });
+if (!found || !canSee({ kind: 'page', audience: found.doc.audience }, { id: family.id, roles })) return new Response(null, { status: 404 });
 const { doc, version, sections } = found;
+// Back to Documents in the area they're reading from: Admin's list in Admin, the reading list elsewhere.
+const back = resolveArea(navSections({ roles }), '/documents', Astro.cookies.get(AREA_COOKIE)?.value) === 'admin' ? '/admin/documents' : '/documents';
 ---
 <PortalLayout title={`${doc.title} — TCA Portal`} current="/documents" roles={family.roles} name={family.name} email={family.email}>
 	<PageHeader>
-		<div><a class="back" href={doc.audience === 'staff' ? '/staff/documents' : '/documents'}>Documents</a><h1>{doc.title}</h1></div>
+		<div><a class="back" href={back}>Documents</a><h1>{doc.title}</h1></div>
 		<Fragment slot="actions">
 			{staff && <a class="btn btn-s btn-sm" href={`/staff/documents/${doc.slug}`}>Review</a>}
 			<button type="button" class="btn btn-s btn-sm" onclick="window.print()">Print or save PDF</button>

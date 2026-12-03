@@ -3,7 +3,7 @@ import http from 'node:http';
 import { readFileSync } from 'node:fs';
 
 const base = process.env.PORTAL_E2E_URL || 'http://127.0.0.1:4391';
-const seed = JSON.parse(readFileSync('/tmp/tca-e2e-seed.json', 'utf8'));
+const seed = JSON.parse(readFileSync(process.env.PERF_SEED || '/tmp/tca-e2e-seed.json', 'utf8'));
 const routes = [
 	['/admin', 'office'], ['/admin/tours', 'office'], ['/admin/families', 'office'],
 	['/g', 'ada'], ['/account', 'pat'], ['/home', 'pat'],

@@ -9,7 +9,7 @@ import { INFO_NIGHT_ID } from '../../packages/school/src/schema.ts';
 const base = process.env.PORTAL_E2E_URL || 'http://127.0.0.1:4417';
 assert.equal(new URL(base).hostname, '127.0.0.1', 'Use the local preview only');
 assert.equal(process.env.RESEND_API_KEY || '', '', 'Local verification must not send emails');
-const seed = JSON.parse(readFileSync('/tmp/tca-e2e-seed.json', 'utf8'));
+const seed = JSON.parse(readFileSync(process.env.PERF_SEED || '/tmp/tca-e2e-seed.json', 'utf8'));
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, args: ['--no-sandbox'] });
 const stamp = Date.now();
 const email = `info-night-${stamp}@example.com`;

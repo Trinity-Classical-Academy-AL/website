@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { AREA_KEYS, globalItems, inboxes, navSections, resolveArea } from '../portal/src/lib/nav.ts';
+import { AREA_KEYS, documentsHome, globalItems, inboxes, inItem, navSections, resolveArea } from '../portal/src/lib/nav.ts';
 
 // Representative people: every area alone and the combinations that share pages.
 const people = {
@@ -111,3 +111,37 @@ test('the layout resolves the area from the hint cookie and pins tools outside t
 	assert.match(shell, /const AREA_COOKIE = 'portal_area'/);
 	assert.match(readFileSync(new URL('../portal/src/lib/nav.ts', import.meta.url), 'utf8'), /export const AREA_COOKIE = 'portal_area'/);
 });
+
+test('Admin has Documents (one list) and Forms (its own tab); written documents and the reader stay in the area they’re opened from', () => {
+	const admin = navSections({ roles: people.adminTeacher }).find((section) => section.key === 'admin');
+	const documents = admin.items.find((item) => item.label === 'Documents');
+	const forms = admin.items.find((item) => item.label === 'Forms');
+	assert.equal(documents.href, '/admin/documents');
+	assert.equal(forms.href, '/admin/forms');
+	assert.ok(admin.items.indexOf(forms) === admin.items.indexOf(documents) + 1, 'Forms sits right after Documents');
+	// Only the right tab lights up.
+	assert.ok(inItem(documents, '/staff/documents') && !inItem(forms, '/admin/documents') && inItem(forms, '/admin/forms') && !inItem(documents, '/admin/forms'));
+	const area = (roles, path, hint) => resolveArea(navSections({ roles }), path, hint);
+	for (const roles of [people.adminOnly, people.adminTeacher, people.adminParent, people.everything]) {
+		for (const path of ['/admin/documents', '/admin/forms', '/admin/forms/abc', '/staff/documents', '/staff/documents/student-handbook', '/documents', '/documents/student-handbook']) {
+			assert.equal(area(roles, path, 'admin'), 'admin', `${roles.join('+')} ${path} from Admin`);
+		}
+		// A bookmark with no hint at all never lands an admin-only person anywhere but Admin.
+		if (!roles.includes('staff') && !roles.includes('guardian')) for (const path of ['/staff/documents/student-handbook', '/documents/student-handbook']) assert.equal(area(roles, path), 'admin', path);
+	}
+	// Teachers read at /documents; the review list is under the same tab.
+	const teacher = navSections({ roles: people.teacher }).find((section) => section.key === 'staff');
+	const teacherDocs = teacher.items.find((item) => item.label === 'Documents');
+	assert.equal(teacherDocs.href, '/documents');
+	assert.deepEqual(teacherDocs.match, ['/staff/documents']);
+	assert.equal(area(people.adminTeacher, '/staff/documents/student-handbook', 'staff'), 'staff');
+	assert.equal(area(people.teacherParent, '/documents', 'family'), 'family');
+	assert.equal(area(people.teacherParent, '/documents', 'staff'), 'staff');
+	assert.equal(area(people.adminParent, '/documents', 'family'), 'family');
+	// Back links from a written document follow the area too.
+	assert.equal(documentsHome(people.adminOnly), '/admin/documents');
+	assert.equal(documentsHome(people.adminTeacher, 'admin'), '/admin/documents');
+	assert.equal(documentsHome(people.adminTeacher, 'staff'), '/staff/documents');
+	assert.equal(documentsHome(people.teacher, 'admin'), '/staff/documents');
+});
+

@@ -71,16 +71,17 @@ assert.match(tour.body, /Request a tour/);
 const guardianHome = await text(seed.cookies.ada, '/g');
 // 2026-11 classroom release: the guardian home's to-do card is now "Needs your attention".
 assert.match(guardianHome.body, /Needs your attention/);
-// 2026-11 classroom release: documents are in two tabs, the family's own and the school library.
-const docs = await text(seed.cookies.ada, '/g/documents');
-assert.match(docs.body, /Ada report card/);
+// Documents: one page (/documents) with the family's own files first, then the rest by category.
+// The old tabs (/g/documents, ?tab=library) land there.
+const docs = await text(seed.cookies.ada, '/documents');
+assert.match(docs.body, /For your family[\s\S]*Ada report card[\s\S]*Handbooks & policies[\s\S]*Family handbook/);
 const library = await text(seed.cookies.ada, '/g/documents?tab=library');
 assert.match(library.body, /Family handbook/);
-const hidden = await text(seed.cookies.bea, '/g/documents');
+const hidden = await text(seed.cookies.bea, '/documents');
 assert.doesNotMatch(hidden.body, /Ada report card/);
+assert.match(hidden.body, /Family handbook/);
 const hiddenLibrary = await text(seed.cookies.bea, '/g/documents?tab=library');
 assert.doesNotMatch(hiddenLibrary.body, /Ada report card/);
-assert.match(hiddenLibrary.body, /Family handbook/);
 const forms = await text(seed.cookies.ada, '/g/forms');
 assert.match(forms.body, /Photo release/);
 const announcements = await text(seed.cookies.ada, '/g/announcements');

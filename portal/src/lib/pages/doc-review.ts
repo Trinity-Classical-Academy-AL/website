@@ -3,7 +3,7 @@ import { runActions, toastFrom } from '../actions.ts';
 import { csrfToken } from '../security.ts';
 import {
 	addDocComment, currentGuardian, deleteDocDraft, deleteDocSection, docBySlug, docChanges, docVersions, docSections, docThreads, versionName,
-	moveDocSection, publishDocVersion, setDocVersionLabel, publishedDocSection, saveDocSection, setDocThreadStatus, startDocDraft, type DocChange,
+	commentLock, moveDocSection, publishDocVersion, setDocVersionLabel, publishedDocSection, saveDocSection, setDocThreadStatus, startDocDraft, type DocChange,
 } from '@tca/school';
 
 /**
@@ -15,7 +15,9 @@ import {
  *   &edit=<sectionId>|new      the section being edited (admins, drafts only)
  *   &label=1                   edit the version's optional label (admins)
  *   &confirm=publish|delete-draft|delete-section
- * Every change below is checked on the server; staff get 403 for admin actions.
+ * Every change below is checked on the server; staff get 403 for admin actions. Comments
+ * (new, reply, resolve, reopen) work on the draft only; published and archived versions are
+ * a clean read-only view with no comments loaded.
  */
 export async function loadDocReview(Astro: AstroGlobal, family: NonNullable<AstroGlobal['locals']['family']>) {
 	const secure = Astro.url.protocol === 'https:';
@@ -33,6 +35,9 @@ export async function loadDocReview(Astro: AstroGlobal, family: NonNullable<Astr
 	// Actions name a version; it must belong to this document.
 	const versions0 = await docVersions(doc.id);
 	const own = (form: FormData) => { const id = String(form.get('version') ?? ''); return versions0.some((item) => item.id === id) ? id : ''; };
+	// Comments are for drafts only: a comment action naming a published or archived version is refused
+	// here, and again in school-docs (addDocComment, setDocThreadStatus) for anything that gets past this.
+	const draftOnly = (form: FormData) => { const lock = commentLock(versions0.find((item) => item.id === own(form))?.status); return lock ? { error: lock, status: 409 } : null; };
 
 	const result = await runActions(Astro, {
 		'start-draft': async () => {
@@ -74,6 +79,8 @@ export async function loadDocReview(Astro: AstroGlobal, family: NonNullable<Astr
 			return outcome.ok ? { redirect: `${at(own(form))}&removed=1` } : { error: outcome.error };
 		},
 		comment: async (form) => {
+			const locked = draftOnly(form);
+			if (locked) return locked;
 			const occurrence = String(form.get('occurrence') ?? '');
 			const outcome = await addDocComment({
 				sectionId: String(form.get('section') ?? ''), parentId: String(form.get('parent') ?? '') || undefined, body: String(form.get('body') ?? ''),
@@ -82,6 +89,8 @@ export async function loadDocReview(Astro: AstroGlobal, family: NonNullable<Astr
 			return outcome.ok ? { redirect: `${at(own(form))}&commented=1&thread=${outcome.threadId}` } : { error: outcome.error, fields: outcome.fields };
 		},
 		'thread-status': async (form) => {
+			const locked = draftOnly(form);
+			if (locked) return locked;
 			const status = form.get('status') === 'resolved' ? 'resolved' : 'open';
 			const outcome = await setDocThreadStatus(String(form.get('id') ?? ''), status, email);
 			const back = String(form.get('back') ?? '');
@@ -99,7 +108,9 @@ export async function loadDocReview(Astro: AstroGlobal, family: NonNullable<Astr
 	const published = versions.find((item) => item.status === 'published') ?? null;
 	const sections = version ? await docSections(version.id) : [];
 	const filter = (['open', 'resolved', 'all'] as const).find((value) => value === params.get('filter')) ?? 'open';
-	const allThreads = version ? await docThreads(version.id) : [];
+	// Published and archived versions are read-only: their comments aren't loaded or shown.
+	const commenting = version?.status === 'draft';
+	const allThreads = version && commenting ? await docThreads(version.id) : [];
 	const threads = allThreads.filter((thread) => filter === 'all' || thread.status === filter);
 	const counts = { open: allThreads.filter((thread) => thread.status === 'open').length, resolved: allThreads.filter((thread) => thread.status === 'resolved').length };
 	const editable = admin && version?.status === 'draft';
@@ -131,7 +142,7 @@ export async function loadDocReview(Astro: AstroGlobal, family: NonNullable<Astr
 	});
 	return {
 		labeling: admin && params.get('label') === '1',
-		family, csrf, admin, editable, doc, versions, version, draft, published, sections, threads, counts, filter, changes, removed,
+		family, csrf, admin, editable, commenting, doc, versions, version, draft, published, sections, threads, counts, filter, changes, removed,
 		href, edit, editingSection, confirm: params.get('confirm') ?? '', toast, error: edit ? '' : result.error, active: params.get('thread') ?? '', focus: params.get('at') ?? (editParam ? (editingSection?.slug ?? 'new') : ''),
 	};
 }

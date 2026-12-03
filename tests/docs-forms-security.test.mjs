@@ -5,13 +5,17 @@ import test from 'node:test';
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
 test('document downloads are checked against the signed-in family', () => {
-	const route = read('portal/src/pages/g/documents/file.ts');
 	const data = read('packages/school/src/docs-forms.ts');
-	assert.match(route, /readDocumentBytes/);
-	assert.match(route, /401/);
-	assert.match(data, /seesDoc/);
-	assert.match(data, /doc\.familyId === family\.id/);
-	assert.match(route, /private, no-store/);
+	const rule = read('packages/school/src/document-access.ts');
+	// Both download routes: /documents/file/<id> (everyone who reads documents) and the older /g/documents/file?id= (families).
+	for (const route of [read('portal/src/pages/g/documents/file.ts'), read('portal/src/pages/documents/file/[id].ts')]) {
+		assert.match(route, /readDocumentBytes/);
+		assert.match(route, /401/);
+		assert.match(route, /private, no-store/);
+	}
+	// readDocumentBytes checks the shared rule; a family file is that household's alone.
+	assert.match(data, /canSee\(fileOf\(doc\), viewerOf\(family/);
+	assert.match(rule, /doc\.familyId === viewer\.id/);
 });
 
 test('form reminders are sent only from the confirm action', () => {

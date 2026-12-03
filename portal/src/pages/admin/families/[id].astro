@@ -8,6 +8,7 @@ import EnrollSheet from '../../../components/pages/families/EnrollSheet.astro';
 import PageHeader from '../../../components/ui/PageHeader.astro';
 import Toast from '../../../components/ui/Toast.astro';
 import StudentSheet from '../../../components/pages/family/StudentSheet.astro';
+import ChildSheet from '../../../components/pages/families/ChildSheet.astro';
 import GuardianSheet from '../../../components/pages/family/GuardianSheet.astro';
 import TourRequestSheet from '../../../components/pages/tour/TourRequestSheet.astro';
 import PortalLayout from '../../../layouts/PortalLayout.astro';
@@ -30,6 +31,8 @@ const { guardians, subject, householdName, displayName, self, csrf, error, stude
 const enrolled = subject.roles.includes('guardian');
 // No tour to change: the Tours panel offers one (unless the next step's button already does).
 const offerTour = !enrolled && !!directory && canProposeTour(directory) && !stepProposesTour(step);
+// Grades staff pick are stored as 'K', '1'…; ones from applications read as typed ("Rising 6th").
+const gradeText = (grade: string) => grade === 'K' ? 'Kindergarten' : /^\d{1,2}$/.test(grade) ? `Grade ${grade}` : grade;
 const cap = (text: string) => text ? text[0].toUpperCase() + text.slice(1) : text;
 const channel = (row: IncomingRow) => row.externalSource === 'formaloo' ? 'Formaloo'
 	: row.externalSource === 'netlify-forms' ? (row.source === 'newsletter' ? 'Website newsletter form' : 'Website contact form') : 'Portal inquiry form';
@@ -61,7 +64,7 @@ const events: TimelineEntry[] = [
 		</Fragment>
 	</PageHeader>
 	{toast && <Toast>{toast}</Toast>}
-	{error && !page.tourRequest && !enrolling && <p class="alert alert-err" role="alert">{error}</p>}
+	{error && !page.tourRequest && !enrolling && !page.childFailed && <p class="alert alert-err" role="alert">{error}</p>}
 	{step && !enrolled && (step.key !== 'none' || step.primary || step.secondary) && <NextStepCard step={step} csrf={csrf} />}
 	<div class="dgrid">
 		<div class="dcol">
@@ -110,11 +113,11 @@ const events: TimelineEntry[] = [
 				</ul>
 			</section>
 			<section class="panel">
-				<div class="panel-h"><h2 class="h2">{enrolled ? 'Students' : 'Children'}</h2>{enrolled && <a class="btn btn-s btn-sm" href={`${self}?sheet=student`}>Add student</a>}</div>
+				<div class="panel-h"><h2 class="h2">{enrolled ? 'Students' : 'Children'}</h2>{enrolled ? <a class="btn btn-s btn-sm" href={`${self}?sheet=student`}>Add student</a> : <a class="btn btn-s btn-sm" href={`${self}?sheet=child`}>Add child</a>}</div>
 				{enrolled ? (
 					students.length === 0 ? <p class="panel-b mute">No students yet.</p> : <ul class="plist">{students.map((student) => <li data-row={student.id}><a class="plist-a" href={`${self}?student=${student.id}`}><strong>{student.name}</strong><span class="mute">{[student.grade && `Grade ${student.grade}`, student.teacher].filter(Boolean).join(' · ')}</span></a></li>)}</ul>
 				) : (
-					kids.children.length === 0 ? <p class="panel-b mute">No children added yet.</p> : <ul class="plist">{kids.children.map((child) => <li><strong>{child.firstName}</strong><span class="mute">{[child.grade, child.schoolYear].filter(Boolean).join(' · ')}</span></li>)}</ul>
+					kids.children.length === 0 ? <p class="panel-b mute">No children added yet.</p> : <ul class="plist">{kids.children.map((child) => <li data-row={child.id}><a class="plist-a" href={`${self}?child=${child.id}`}><strong>{child.firstName}</strong><span class="mute">{[gradeText(child.grade), child.schoolYear].filter(Boolean).join(' · ')}</span></a></li>)}</ul>
 				)}
 				{!enrolled && kids.note && <p class="panel-b soft">{kids.note}</p>}
 			</section>
@@ -142,5 +145,6 @@ const events: TimelineEntry[] = [
 	{page.tourRequest && <TourRequestSheet slot="overlay" request={page.tourRequest} csrf={csrf} error={error} draft={page.tourDraft} openUrl={`${self}?tour=1`} closeUrl={self} />}
 	<StudentSheet slot="overlay" view={page} />
 	<GuardianSheet slot="overlay" view={page} />
+	{page.childSheet && <ChildSheet slot="overlay" child={page.childSheet} familyId={subject.id} name={displayName} csrf={csrf} error={page.childFailed ? error : undefined} openUrl={page.childSheet.id ? `${self}?child=${page.childSheet.id}` : `${self}?sheet=child`} closeUrl={self} />}
 	{enrollDraft && <EnrollSheet slot="overlay" familyId={subject.id} name={displayName} csrf={csrf} error={enrolling ? error : undefined} draft={enrollDraft} openUrl={`${self}?enroll=1`} closeUrl={self} />}
 </PortalLayout>

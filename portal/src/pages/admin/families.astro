@@ -24,7 +24,7 @@ if (Astro.url.searchParams.get('export') === '1') return page.exportResponse();
 const { tab, q } = page;
 const tabHref = (value: string) => value === 'all' ? '/admin/families' : `/admin/families?tab=${value}`;
 const exportHref = (() => { const url = new URL(Astro.url); url.searchParams.delete('family'); url.searchParams.set('export', '1'); return url.pathname + url.search; })();
-const toast = toastFrom(Astro.url, { enrolled: (value) => `Marked enrolled. No email was sent.${value === '1' ? '' : ` ${value}`}`, removed: (count) => `Removed ${count} ${count === '1' ? 'family' : 'families'} from the list.`, ...TOUR_REQUEST_TOASTS });
+const toast = toastFrom(Astro.url, { 'child-saved': 'Child saved. No email was sent.', 'child-removed': 'Child removed. No email was sent.', enrolled: (value) => `Marked enrolled. No email was sent.${value === '1' ? '' : ` ${value}`}`, removed: (count) => `Removed ${count} ${count === '1' ? 'family' : 'families'} from the list.`, ...TOUR_REQUEST_TOASTS });
 const stages = tab === 'prospects' ? STAGES.filter((stage) => stage.value !== 'enrolled') : STAGES;
 ---
 <PortalLayout title="Families — TCA Portal" current="/admin/families" roles={family.roles} name={family.name} email={family.email}>

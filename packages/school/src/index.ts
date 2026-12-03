@@ -71,7 +71,7 @@ export { addTourSlot, ensureTourSlots, listTourSlotSummary, updateTourSlot, dele
 export { INTERESTS, createInquiry, listInquiries, setInquiryStatus, inquiriesCsv, type InquiryRow } from './inquiries.ts';
 export {
 	addGuardianEmail, audienceText, deleteAnnouncement, listAdminAnnouncements,
-	listUpdateSignups, listHiddenFamilies, hideFamilies, listProspectChildren, readHouseholdName, readStaffNote, removeStudent,
+	listUpdateSignups, listHiddenFamilies, hideFamilies, listProspectChildren, type ProspectChild, readHouseholdName, readStaffNote, removeStudent,
 	saveAnnouncement, ANNOUNCEMENT_AUDIENCES, announcementEmailPreview, sendAnnouncementPreview, announcementRecipients, audienceLabel, saveHouseholdName, saveProspectChildren, saveStaffNote, saveStudent,
 } from './portal-admin.ts';
 export type {
@@ -174,7 +174,7 @@ export { addGuardian, claimEmail, currentGuardian, pickGuardian, ensurePeople, l
 export {
 	APPLICATION_STATUSES, CLOSED, ENROLLMENT_LABELS, PIPELINE, addApplicationChild, classReachSignupUrl, setClassReachSignupUrl, applicationReference, saveApplicationNotes, saveReference, type PastoralReference, applicationStatusLabel, listApplications, removeApplicationChild, setChildEnrollment, type ApplicationChild, type EnrollmentStatus, normalizeSchoolYear, schoolYearOf, setApplicationStatus, resendClassReachLink, shiftSchoolYear,
 	familyEnrollments, listFamilyApplications, syncApplications, type Application, type ApplicationStatus,
-	catchUpCounts, enrollmentDraft, enrollmentGrade, markFamilyEnrolled, type EnrollDraftChild,
+	catchUpCounts, enrollmentDraft, enrollmentGrade, markFamilyEnrolled, type EnrollDraftChild, prospectChildYears, removeProspectChild, saveProspectChild,
 } from './applications.ts';
 export { answerReenrollment, closeReenrollment, familyReenrollment, gradeHasRoom, gradeSeats, markUnansweredNotReturning, nextYearRoster, saveGradeSeats, setNextGrade, listReenrollment, nextGrade, nextYearSeats, openReenrollment, reenrollmentForms, reenrollmentSeason, remindReenrollment, seasonOpen, setReenrollment, type ReenrollmentRow, type ReenrollmentSeason } from './reenrollment.ts';
 export { AUDIENCES, CALENDAR_TYPES, TYPE_DEFAULTS, calendarPeople, type CalendarPerson, listCalendar, listSignups, openTourRequestCount, type Signup, saveCalendarEvent, visibleTo, type Audience, type CalendarItem, type CalendarType } from './calendar.ts';

@@ -23,7 +23,7 @@ test('messages: direct and group permissions', async (t) => {
 		await db()`update family_emails set roles = ${['staff']} where family_id = ${ids.teacher}`;
 		await db()`insert into children (id, family_id, kind, name, grade, position) values (${ids.kid}, ${ids.parent}, 'student', ${`Kid ${stamp}`}, '4', 0), (${ids.otherKid}, ${ids.other}, 'student', ${`Other ${stamp}`}, '4', 0)`;
 		await db()`insert into classes (id, school_year, name, grade, kind, teacher_email) values (${ids.klass}, ${schoolYearOf()}, ${`ZZ Msg ${stamp}`}, ${`Z${stamp}`}, 'homeroom', ${email('teacher')})`;
-		await school.setRoster(ids.klass, [ids.kid]);
+		await school.setRoster(ids.klass, [ids.kid], { effectiveOn: school.chicagoToday() }); // this year is official: roster changes are confirmed
 
 		const admin = { email: email('admin'), admin: true, staff: true };
 		const teacher = { email: email('teacher'), admin: false, staff: true };

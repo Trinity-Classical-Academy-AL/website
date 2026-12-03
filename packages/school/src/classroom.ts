@@ -5,6 +5,7 @@ import { routeEmail } from './accounts.ts';
 import { portalOrigin, staffNotifyEmail } from './email.ts';
 import { sendTemplate } from './email-catalog.ts';
 import type { Result } from './result.ts';
+import { ensureSchoolYear, isUuid, placeIn, schoolYearInfo, syncKinds, type PlaceInput } from './class-years.ts';
 
 /**
  * The classroom side of the school, set up the way most ACCS schools run:
@@ -97,15 +98,25 @@ export function termFor(terms: Term[], day: string): Term | null {
 
 // ---------- Classes, rosters, courses ----------
 export type Course = { id: string; classId: string; subject: string; teacherEmail: string; grading: 'letter' | 'mark'; weights: Record<string, number> };
-export type ClassRow = { id: string; schoolYear: string; name: string; grade: string; kind: 'homeroom' | 'section'; teacherEmail: string; teacherName: string; students: { id: string; name: string; familyId: string }[]; courses: Course[] };
+export type ClassRow = {
+	id: string; schoolYear: string; name: string; grade: string; kind: 'homeroom' | 'section'; teacherEmail: string; teacherName: string;
+	groupingId: string | null; groupingName: string; capacity: number | null; position: number; description: string;
+	students: { id: string; name: string; familyId: string }[]; courses: Course[];
+};
 
 const mapCourse = (row: any): Course => ({ id: String(row.id), classId: String(row.class_id), subject: String(row.subject), teacherEmail: String(row.teacher_email || ''), grading: row.grading === 'mark' ? 'mark' : 'letter', weights: (row.weights ?? {}) as Record<string, number> });
 
-export async function listClasses(year = schoolYearOf()): Promise<ClassRow[]> {
+/**
+ * A year's classes: grouped ones first (in the school's grouping order), then by position,
+ * grade and name. `official` (for anyone but admins) returns nothing for a Planning year.
+ */
+export async function listClasses(year = schoolYearOf(), options: { official?: boolean } = {}): Promise<ClassRow[]> {
 	await dbReady();
+	if (options.official && (await schoolYearInfo(year)).status !== 'official') return [];
 	const [classes, roster, courses, people] = await Promise.all([
-		db()`select * from classes where school_year = ${year} order by array_position(array['K','1','2','3','4','5','6','7','8','9','10','11','12'], upper(grade)), kind, name`,
-		db()`select cs.class_id, c.id, c.name, c.family_id from class_students cs join children c on c.id = cs.child_id order by c.name`,
+		db()`select cl.*, g.name as grouping_name from classes cl left join class_groupings g on g.id = cl.grouping_id where cl.school_year = ${year}
+			order by g.position nulls last, g.created_at, cl.position, array_position(array['K','1','2','3','4','5','6','7','8','9','10','11','12'], upper(cl.grade)), cl.kind, cl.name`,
+		db()`select cs.class_id, c.id, c.name, c.family_id from class_students cs join classes cl on cl.id = cs.class_id join children c on c.id = cs.child_id where cl.school_year = ${year} order by c.name`,
 		db()`select co.* from courses co join classes cl on cl.id = co.class_id where cl.school_year = ${year} order by co.position, co.subject`,
 		db()`select e.email, coalesce(nullif(p.name, ''), nullif(e.label, ''), nullif(f.name, ''), e.email) as name from family_emails e join families f on f.id = e.family_id left join family_people p on p.id = e.person_id where 'staff' = any(e.roles) or 'admin' = any(e.roles)`,
 	]);
@@ -113,6 +124,8 @@ export async function listClasses(year = schoolYearOf()): Promise<ClassRow[]> {
 	return classes.map((row) => ({
 		id: String(row.id), schoolYear: String(row.school_year), name: String(row.name), grade: String(row.grade || ''), kind: row.kind === 'section' ? 'section' : 'homeroom',
 		teacherEmail: String(row.teacher_email || ''), teacherName: names.get(String(row.teacher_email)) ?? String(row.teacher_email || ''),
+		groupingId: row.grouping_id ? String(row.grouping_id) : null, groupingName: String(row.grouping_name || ''),
+		capacity: row.capacity == null ? null : Number(row.capacity), position: Number(row.position || 0), description: String(row.description || ''),
 		students: roster.filter((item) => String(item.class_id) === String(row.id)).map((item) => ({ id: String(item.id), name: String(item.name), familyId: String(item.family_id) })),
 		courses: courses.filter((item) => String(item.class_id) === String(row.id)).map(mapCourse),
 	}));
@@ -132,9 +145,11 @@ export async function listTeachers(): Promise<{ email: string; name: string }[]>
  * students' grades brought up to date. Classes that already exist are left
  * alone, but new students join them.
  */
-export async function setUpClasses(year = schoolYearOf()): Promise<number> {
+export async function setUpClasses(year = schoolYearOf(), confirm: PlaceInput = {}): Promise<number> {
 	await dbReady();
 	await listTerms(year);
+	await ensureSchoolYear(year);
+	const { primaryGroupingId: grouping, status } = await schoolYearInfo(year);
 	if (year === schoolYearOf()) await syncGrades(year);
 	const students = await db()`
 		select c.id, coalesce(nullif(e.grade, ''), c.grade) as grade, c.teacher from children c join enrollments e on e.child_id = c.id
@@ -145,13 +160,13 @@ export async function setUpClasses(year = schoolYearOf()): Promise<number> {
 	let created = 0;
 	const grades = [...new Set(students.map((row) => String(row.grade || '').toUpperCase()).filter((grade) => GRADE_ORDER.includes(grade)))];
 	for (const grade of grades) {
-		const [existing] = await db()`select id from classes where school_year = ${year} and kind = 'homeroom' and upper(grade) = ${grade}`;
+		const [existing] = await db()`select id from classes where school_year = ${year} and kind = 'homeroom' and upper(grade) = ${grade} order by position, name limit 1`;
 		const kids = students.filter((row) => String(row.grade || '').toUpperCase() === grade);
 		const classId = existing ? String(existing.id) : randomUUID();
 		if (!existing) {
 			const [last] = await db()`select id, name, teacher_email from classes where school_year = ${previous} and kind = 'homeroom' and upper(grade) = ${grade} limit 1`;
 			const legacy = kids.map((row) => String(row.teacher || '')).find(Boolean) ?? '';
-			await db()`insert into classes (id, school_year, name, grade, kind, teacher_email) values (${classId}, ${year}, ${last ? String(last.name) : gradeName(grade)}, ${grade}, 'homeroom', ${last ? String(last.teacher_email || '') : byName.get(legacy.toLowerCase()) ?? ''})`;
+			await db()`insert into classes (id, school_year, name, grade, kind, teacher_email, grouping_id, position) values (${classId}, ${year}, ${last ? String(last.name) : gradeName(grade)}, ${grade}, ${grouping ? 'homeroom' : 'section'}, ${last ? String(last.teacher_email || '') : byName.get(legacy.toLowerCase()) ?? ''}, ${grouping}, ${GRADE_ORDER.indexOf(grade)})`;
 			const carried = last ? await db()`select subject, teacher_email, grading, weights, position from courses where class_id = ${last.id} order by position` : [];
 			if (carried.length) {
 				for (const course of carried) await db()`insert into courses (id, class_id, subject, teacher_email, grading, weights, position) values (${randomUUID()}, ${classId}, ${course.subject}, ${course.teacher_email}, ${course.grading}, ${db().json(course.weights)}, ${course.position})`;
@@ -161,7 +176,17 @@ export async function setUpClasses(year = schoolYearOf()): Promise<number> {
 			}
 			created += 1;
 		}
-		for (const kid of kids) await db()`insert into class_students (class_id, child_id) values (${classId}, ${kid.id}) on conflict do nothing`;
+		// Only students in no class of this grouping yet: never moves anyone. An official year logs each one.
+		const placed = grouping ? new Set((await db()`select cs.child_id from class_students cs join classes cl on cl.id = cs.class_id where cl.school_year = ${year} and cl.grouping_id = ${grouping}`).map((row) => String(row.child_id))) : new Set<string>();
+		const effectiveOn = confirm.effectiveOn || (status === 'official' ? chicagoDay() : '');
+		await db().begin(async (sql: any) => {
+			for (const kid of kids) {
+				if (placed.has(String(kid.id))) continue;
+				if (!grouping) { await sql`insert into class_students (class_id, child_id) values (${classId}, ${kid.id}) on conflict do nothing`; continue; }
+				const outcome = await placeIn(sql, String(kid.id), classId, { ...confirm, effectiveOn, reason: confirm.reason || 'Set up classes' });
+				if (!outcome.ok) throw new Error(outcome.error);
+			}
+		});
 	}
 	return created;
 }
@@ -172,22 +197,91 @@ export async function syncGrades(year = schoolYearOf()): Promise<void> {
 	await db()`update children c set grade = e.grade from enrollments e where e.child_id = c.id and e.school_year = ${year} and e.status = 'enrolled' and e.grade <> '' and c.grade is distinct from e.grade`;
 }
 
-export async function saveClass(input: { id?: string; year: string; name: string; grade: string; kind: string; teacherEmail: string }): Promise<Result<{ id: string }>> {
+export type ClassInput = {
+	id?: string; year: string; name: string; grade: string; teacherEmail: string;
+	/** undefined keeps the class's grouping (a new class joins the year's attendance grouping); null: no grouping. */
+	groupingId?: string | null;
+	/** Students allowed (a soft limit: never blocks); null or 0: no limit. undefined keeps it. */
+	capacity?: number | null;
+	description?: string;
+	/** @deprecated kind follows the grouping (see class-years.ts); ignored. */
+	kind?: string;
+};
+/**
+ * Save a class. Its kind follows its grouping: 'homeroom' when the grouping is the one taking
+ * attendance that year, else 'section'. Moving a class to another grouping moves its roster
+ * rows with it, in one transaction; it fails (and changes nothing) if a student would then be
+ * in two classes of that grouping.
+ */
+export async function saveClass(input: ClassInput): Promise<Result<{ id: string }>> {
 	await dbReady();
 	const name = input.name.trim().slice(0, 120);
 	if (!name) return { ok: false, error: 'Name the class.' };
-	const id = input.id || randomUUID();
-	const kind = input.kind === 'section' ? 'section' : 'homeroom';
-	await db()`insert into classes (id, school_year, name, grade, kind, teacher_email) values (${id}, ${input.year}, ${name}, ${input.grade.trim().toUpperCase()}, ${kind}, ${input.teacherEmail.trim().toLowerCase()})
-		on conflict (id) do update set name = excluded.name, grade = excluded.grade, kind = excluded.kind, teacher_email = excluded.teacher_email`;
-	return { ok: true, id };
+	if (input.capacity != null && (!Number.isInteger(input.capacity) || input.capacity < 0 || input.capacity > 999)) return { ok: false, error: 'Capacity is a whole number of students.' };
+	await ensureSchoolYear(input.year);
+	return db().begin(async (sql: any) => {
+		if (input.id && !isUuid(input.id)) return { ok: false, error: 'That class no longer exists.' } as const;
+		const [existing] = input.id ? await sql`select id, school_year, grouping_id, capacity, description from classes where id = ${input.id} for update` : [];
+		if (input.id && existing && String(existing.school_year) !== input.year) return { ok: false, error: 'That class is in another school year.' } as const;
+		const [year] = await sql`select primary_grouping_id from school_years where school_year = ${input.year}`;
+		const grouping = input.groupingId !== undefined ? input.groupingId || null : existing ? (existing.grouping_id ? String(existing.grouping_id) : null) : year?.primary_grouping_id ? String(year.primary_grouping_id) : null;
+		if (grouping && (!isUuid(grouping) || !(await sql`select 1 from class_groupings where id = ${grouping}`).length)) return { ok: false, error: 'That grouping no longer exists.' } as const;
+		const id = input.id || randomUUID();
+		const capacity = input.capacity !== undefined ? input.capacity || null : existing?.capacity ?? null;
+		const description = input.description !== undefined ? input.description.trim().slice(0, 200) : String(existing?.description ?? '');
+		const kind = grouping && grouping === String(year?.primary_grouping_id ?? '') ? 'homeroom' : 'section';
+		const moving = existing && String(existing.grouping_id ?? '') !== String(grouping ?? '');
+		if (moving && grouping) {
+			const clash = await sql`select distinct c.name from class_students cs join children c on c.id = cs.child_id
+				where cs.class_id = ${id} and exists (select 1 from class_students other join classes oc on oc.id = other.class_id
+					where other.child_id = cs.child_id and oc.id <> ${id} and oc.school_year = ${input.year} and oc.grouping_id = ${grouping}) order by c.name`;
+			if (clash.length) {
+				const [target] = await sql`select name from class_groupings where id = ${grouping}`;
+				return { ok: false, error: `${clash.map((row: any) => row.name).join(', ')} ${clash.length === 1 ? 'is' : 'are'} already in another ${target?.name ?? ''} class. Move ${clash.length === 1 ? 'them' : 'those students'} first.` } as const;
+			}
+		}
+		const [{ max }] = existing ? [{ max: null }] : await sql`select coalesce(max(position), -1) + 1 as max from classes where school_year = ${input.year}`;
+		await sql`insert into classes (id, school_year, name, grade, kind, teacher_email, grouping_id, capacity, description, position)
+			values (${id}, ${input.year}, ${name}, ${input.grade.trim().toUpperCase()}, ${kind}, ${input.teacherEmail.trim().toLowerCase()}, ${grouping}, ${capacity}, ${description}, ${max ?? 0})
+			on conflict (id) do update set name = excluded.name, grade = excluded.grade, kind = excluded.kind, teacher_email = excluded.teacher_email,
+				grouping_id = excluded.grouping_id, capacity = excluded.capacity, description = excluded.description`;
+		if (moving) await sql`update class_students set school_year = ${input.year}, grouping_id = ${grouping} where class_id = ${id}`;
+		await syncKinds(sql, input.year);
+		return { ok: true, id } as const;
+	});
 }
 export async function deleteClass(id: string): Promise<void> { await dbReady(); await db()`delete from classes where id = ${id}`; }
 
-export async function setRoster(classId: string, childIds: string[]): Promise<void> {
+/**
+ * Make a class's roster exactly these students, as a set of placements (placeStudent):
+ * adding a student moves them out of another class of the same grouping; nobody not
+ * mentioned is touched by any other class. In an Official year the changes need
+ * `confirm.effectiveOn` and are logged; all or nothing.
+ */
+export async function setRoster(classId: string, childIds: string[], confirm: PlaceInput = {}): Promise<Result<{ changed: number }>> {
 	await dbReady();
-	await db()`delete from class_students where class_id = ${classId}`;
-	for (const childId of [...new Set(childIds)]) await db()`insert into class_students (class_id, child_id) values (${classId}, ${childId}) on conflict do nothing`;
+	return db().begin(async (sql: any) => {
+		const now = new Set((await sql`select child_id from class_students where class_id = ${classId}`).map((row: any) => String(row.child_id)));
+		const want = new Set(childIds.map(String).filter(Boolean));
+		let changed = 0;
+		for (const childId of now) {
+			if (want.has(childId)) continue;
+			const outcome = await placeIn(sql, childId, null, { ...confirm, from: classId });
+			if (!outcome.ok) throw Object.assign(new Error(outcome.error), { result: outcome });
+			changed += 1;
+		}
+		for (const childId of want) {
+			if (now.has(childId)) continue;
+			const outcome = await placeIn(sql, childId, classId, { ...confirm, from: null });
+			if (!outcome.ok) throw Object.assign(new Error(outcome.error), { result: outcome });
+			changed += 1;
+		}
+		return { ok: true, changed } as const;
+	}).catch((error: any) => {
+		// A rejected placement rolls the whole roster back and is reported, not thrown.
+		if (error?.result) return error.result;
+		throw error;
+	});
 }
 
 export async function saveCourse(input: { id?: string; classId: string; subject: string; teacherEmail: string; grading: string; weights?: Record<string, string> }): Promise<Result<{ id: string }>> {
@@ -202,16 +296,17 @@ export async function saveCourse(input: { id?: string; classId: string; subject:
 }
 export async function deleteCourse(id: string): Promise<void> { await dbReady(); await db()`delete from courses where id = ${id}`; }
 
-/** Enrolled students this year, for building rosters. */
-export async function enrolledStudents(year = schoolYearOf()): Promise<{ id: string; name: string; grade: string }[]> {
+/** Enrolled students this year (or with other enrollment statuses), for building rosters. */
+export async function enrolledStudents(year = schoolYearOf(), statuses: string[] = ['enrolled']): Promise<{ id: string; name: string; grade: string; status: string }[]> {
 	await dbReady();
-	const rows = await db()`select c.id, c.name, coalesce(nullif(e.grade, ''), c.grade) as grade from children c join enrollments e on e.child_id = c.id where e.school_year = ${year} and e.status = 'enrolled' order by array_position(array['K','1','2','3','4','5','6','7','8'], upper(coalesce(nullif(e.grade, ''), c.grade))), c.name`;
-	return rows.map((row) => ({ id: String(row.id), name: String(row.name), grade: String(row.grade || '') }));
+	const rows = await db()`select c.id, c.name, coalesce(nullif(e.grade, ''), c.grade) as grade, e.status from children c join enrollments e on e.child_id = c.id where e.school_year = ${year} and e.status = any(${statuses}) order by array_position(array['K','1','2','3','4','5','6','7','8'], upper(coalesce(nullif(e.grade, ''), c.grade))), c.name`;
+	return rows.map((row) => ({ id: String(row.id), name: String(row.name), grade: String(row.grade || ''), status: String(row.status) }));
 }
 
 /** What a teacher can work with: classes they lead and courses they teach (admins: everything). */
 export async function teachingFor(email: string, admin: boolean, year = schoolYearOf()): Promise<{ classes: ClassRow[]; courses: (Course & { className: string; grade: string })[] }> {
-	const all = await listClasses(year);
+	// Teachers never see a year still in Planning.
+	const all = await listClasses(year, { official: !admin });
 	const me = email.trim().toLowerCase();
 	const classes = admin ? all : all.filter((row) => row.teacherEmail === me || row.courses.some((course) => course.teacherEmail === me));
 	const courses = all.flatMap((row) => row.courses.filter((course) => admin || course.teacherEmail === me || (!course.teacherEmail && row.teacherEmail === me)).map((course) => ({ ...course, className: row.name, grade: row.grade })));
@@ -347,7 +442,7 @@ export async function listThreads(viewer: Viewer): Promise<Thread[]> {
 		: viewer.admin ? await db()`select t.* from message_threads t where t.kind = 'student' and exists (select 1 from messages m where m.thread_id = t.id) order by t.last_at desc`
 		: viewer.staff ? await db()`select t.* from message_threads t where exists (select 1 from messages m where m.thread_id = t.id) and t.child_id in (
 			select cs.child_id from class_students cs join classes cl on cl.id = cs.class_id
-			where cl.teacher_email = ${viewer.email} or exists (select 1 from courses co where co.class_id = cl.id and co.teacher_email = ${viewer.email})) order by t.last_at desc`
+			where school_year_visible(cl.school_year) and (cl.teacher_email = ${viewer.email} or exists (select 1 from courses co where co.class_id = cl.id and co.teacher_email = ${viewer.email}))) order by t.last_at desc`
 		: await db()`select t.* from message_threads t where t.family_id = ${viewer.familyId ?? null} and exists (select 1 from messages m where m.thread_id = t.id) order by t.last_at desc`;
 	if (!rows.length) return [];
 	const ids = rows.map((row) => String(row.id));
@@ -383,7 +478,7 @@ export async function canSeeChild(childId: string, viewer: Viewer): Promise<bool
 	if (!child) return false;
 	if (viewer.familyId && String(child.family_id) === viewer.familyId) return true;
 	if (!viewer.staff) return false;
-	const [taught] = await db()`select 1 from class_students cs join classes cl on cl.id = cs.class_id where cs.child_id = ${childId}
+	const [taught] = await db()`select 1 from class_students cs join classes cl on cl.id = cs.class_id where cs.child_id = ${childId} and school_year_visible(cl.school_year)
 		and (cl.teacher_email = ${viewer.email} or exists (select 1 from courses co where co.class_id = cl.id and co.teacher_email = ${viewer.email}))`;
 	return !!taught;
 }
@@ -405,16 +500,17 @@ export async function childTeachers(childId: string): Promise<{ email: string; n
 	await dbReady();
 	// Each class the student is in, with each of its subjects' teacher (a subject without one is the class teacher's).
 	const rows = await db()`
-		select cl.kind, cl.teacher_email as lead, co.subject, coalesce(nullif(co.teacher_email, ''), cl.teacher_email) as email
-		from class_students cs join classes cl on cl.id = cs.class_id left join courses co on co.class_id = cl.id
-		where cs.child_id = ${childId} and cl.school_year = ${schoolYearOf()}
+		select cl.kind, cl.teacher_email as lead, co.subject, coalesce(nullif(co.teacher_email, ''), cl.teacher_email) as email, g.name as grouping
+		from class_students cs join classes cl on cl.id = cs.class_id left join courses co on co.class_id = cl.id left join class_groupings g on g.id = cl.grouping_id
+		where cs.child_id = ${childId} and cl.school_year = ${schoolYearOf()} and school_year_visible(cl.school_year)
 		order by cl.kind = 'homeroom' desc, co.position`;
 	const teachers = new Map<string, { email: string; role: string; homeroom: boolean; subjects: string[] }>();
 	for (const row of rows) {
 		const email = String(row.email || row.lead || '');
 		if (!email) continue;
 		const entry = teachers.get(email) ?? { email, role: '', homeroom: false, subjects: [] };
-		if (row.kind === 'homeroom' && email === String(row.lead)) entry.homeroom = true;
+		// The class that takes attendance is labeled by its grouping's name ("Humanities").
+		if (row.kind === 'homeroom' && email === String(row.lead)) { entry.homeroom = true; entry.role ||= String(row.grouping || 'Homeroom'); }
 		else if (row.subject) entry.subjects.push(String(row.subject));
 		teachers.set(email, entry);
 	}
@@ -422,7 +518,7 @@ export async function childTeachers(childId: string): Promise<{ email: string; n
 	const names = await db()`select e.email, coalesce(nullif(p.name, ''), nullif(e.label, ''), nullif(f.name, ''), e.email) as name from family_emails e join families f on f.id = e.family_id left join family_people p on p.id = e.person_id where e.email = any(${[...teachers.keys()]})`;
 	return [...teachers.values()]
 		.sort((a, b) => Number(b.homeroom) - Number(a.homeroom))
-		.map((item) => ({ email: item.email, name: String(names.find((row) => String(row.email) === item.email)?.name ?? item.email), role: item.homeroom ? 'Homeroom' : item.subjects.join(', ') }));
+		.map((item) => ({ email: item.email, name: String(names.find((row) => String(row.email) === item.email)?.name ?? item.email), role: item.homeroom ? item.role : item.subjects.join(', ') }));
 }
 
 /** The display name for a staff member's sign-in email: their own name, not their household's. */
@@ -495,7 +591,7 @@ export async function unreadCount(viewer: Viewer): Promise<number> {
 	const reader = readerKey(viewer);
 	const scope = viewer.studentId ? db()`t.child_id = ${viewer.studentId}`
 		: viewer.admin ? db()`t.kind = 'student'`
-		: viewer.staff ? db()`t.child_id in (select cs.child_id from class_students cs join classes cl on cl.id = cs.class_id where cl.teacher_email = ${viewer.email} or exists (select 1 from courses co where co.class_id = cl.id and co.teacher_email = ${viewer.email}))`
+		: viewer.staff ? db()`t.child_id in (select cs.child_id from class_students cs join classes cl on cl.id = cs.class_id where school_year_visible(cl.school_year) and (cl.teacher_email = ${viewer.email} or exists (select 1 from courses co where co.class_id = cl.id and co.teacher_email = ${viewer.email})))`
 		: db()`t.family_id = ${viewer.familyId ?? null}`;
 	// Staff count only conversations whose newest message came from the family side.
 	const fromOtherSide = viewer.staff || viewer.admin ? db()`and (select m.from_family from messages m where m.thread_id = t.id order by m.created_at desc limit 1)` : db()``;
@@ -534,9 +630,9 @@ export async function weekAgenda(childId: string, from: string, to: string): Pro
 	await dbReady();
 	const rows = await db()`
 		select a.id, a.course_id, a.title, a.category, a.description, a.due_on::text, a.points, a.graded, a.published, co.subject, s.points as got, s.mark, s.excused, s.missing
-		from assignments a join courses co on co.id = a.course_id join class_students cs on cs.class_id = co.class_id
+		from assignments a join courses co on co.id = a.course_id join class_students cs on cs.class_id = co.class_id join classes cl on cl.id = co.class_id
 		left join scores s on s.assignment_id = a.id and s.child_id = ${childId}
-		where cs.child_id = ${childId} and a.published and a.due_on between ${from}::date and ${to}::date
+		where cs.child_id = ${childId} and school_year_visible(cl.school_year) and a.published and a.due_on between ${from}::date and ${to}::date
 		order by a.due_on, co.position, co.subject`;
 	return rows.map((row) => ({ ...mapAssignment(row), subject: String(row.subject), score: row.got != null || row.mark || row.excused || row.missing ? { points: row.got == null ? null : Number(row.got), mark: String(row.mark || ''), excused: Boolean(row.excused), missing: Boolean(row.missing) } : null }));
 }
@@ -631,7 +727,8 @@ export async function gradesFor(childIds: string[], term: Term, options: { inclu
 	await dbReady();
 	const out = new Map<string, CourseGrades[]>(childIds.map((id) => [id, []]));
 	if (!childIds.length) return out;
-	const courses = await db()`select co.*, cs.child_id from courses co join class_students cs on cs.class_id = co.class_id join classes cl on cl.id = co.class_id where cs.child_id = any(${childIds}::uuid[]) and cl.school_year = ${term.schoolYear} order by co.position, co.subject`;
+	const courses = await db()`select co.*, cs.child_id from courses co join class_students cs on cs.class_id = co.class_id join classes cl on cl.id = co.class_id where cs.child_id = any(${childIds}::uuid[]) and cl.school_year = ${term.schoolYear}
+		${options.includeHidden ? db()`` : db()`and school_year_visible(cl.school_year)`} order by co.position, co.subject`;
 	if (!courses.length) return out;
 	const courseIds = [...new Set(courses.map((row) => String(row.id)))];
 	const assignments = (await db()`select id, course_id, title, category, description, due_on::text, points, graded, published from assignments where course_id = any(${courseIds}::uuid[]) and due_on between ${term.startsOn}::date and ${term.endsOn}::date order by due_on, created_at`)

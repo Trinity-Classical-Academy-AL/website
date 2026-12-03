@@ -27,7 +27,7 @@ test('classroom: sign-ins, messages, report cards, missing work, transcript, att
 		await child(ids.kid, ids.family, `Kit Flow${stamp}`, '7'); await child(ids.sibling, ids.family, `Sib Flow${stamp}`, '3'); await child(ids.stranger, ids.other, `Stran Flow${stamp}`, '7');
 		for (const kid of [ids.kid, ids.sibling, ids.stranger]) await db()`insert into enrollments (id, child_id, school_year, grade, status) values (${randomUUID()}, ${kid}, ${year}, '7', 'enrolled')`;
 		await db()`insert into classes (id, school_year, name, grade, kind, teacher_email) values (${ids.klass}, ${year}, ${`ZZ Flow ${stamp}`}, '7', 'homeroom', ${email('teacher')})`;
-		await school.setRoster(ids.klass, [ids.kid, ids.sibling, ids.stranger]);
+		await school.setRoster(ids.klass, [ids.kid, ids.sibling, ids.stranger], { effectiveOn: chicagoToday() }); // this year is official: roster changes are confirmed
 		await db()`insert into courses (id, class_id, subject, teacher_email, grading, position) values (${ids.course}, ${ids.klass}, 'Math', '', 'letter', 0)`;
 
 		// ---- Student sign-in: their own pages only, never a way into the parent's account.

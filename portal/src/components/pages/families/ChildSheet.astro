@@ -30,11 +30,10 @@ const title = child.id ? 'Edit child' : 'Add child';
 				<Field label="Last name" labelFor="child-last" input={{ id: 'child-last', name: 'last', class: 'inp', value: child.last, maxlength: 60 }} />
 			</div>
 			<div class="f2">
-				<Field label="Grade" labelFor="child-grade"><select id="child-grade" name="grade" class="inp" required><option value="">Choose one</option>{GRADES.map((grade) => <option value={grade} selected={child.grade === grade}>{grade === 'K' ? 'Kindergarten' : `Grade ${grade}`}</option>)}</select></Field>
+				<Field label="Grade that school year" labelFor="child-grade"><select id="child-grade" name="grade" class="inp" required><option value="">Choose one</option>{GRADES.map((grade) => <option value={grade} selected={child.grade === grade}>{grade === 'K' ? 'Kindergarten' : `Grade ${grade}`}</option>)}</select></Field>
 				<Field label="School year" labelFor="child-year"><select id="child-year" name="year" class="inp">{child.years.map((year) => <option value={year} selected={year === child.schoolYear}>{year}</option>)}</select></Field>
 			</div>
-			<p class="hint">The grade they’ll be in that school year. Mark as enrolled starts from it.</p>
-			<p class="hint"><strong>No email is sent to the family.</strong></p>
+			<p class="hint">This records a prospective child on the family. It does not enroll them or send any email.</p>
 		</SheetBody>
 		<SheetFooter>{child.id && <button class="btn btn-gd" type="button" data-submit-action="remove-child">Remove</button>}<span class="grow"></span><a class="btn btn-s" href={closeUrl}>Cancel</a><button class="btn btn-p" data-busy="Saving…">Save</button></SheetFooter>
 	</form>

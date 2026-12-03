@@ -574,7 +574,9 @@ const childSummary = (name: string, grade: string, schoolYear: string) => `${nam
 /**
  * Staff add or edit a prospective family's child by hand (Michelle's "Add child"),
  * the same record an application's children land in, so Mark as enrolled picks
- * it up. Grade is stored as read by enrollmentGrade ('K', '1'…). Nobody is emailed.
+ * it up. Grade is stored as read by enrollmentGrade ('K', '1'…). Writes only the
+ * children row (kind 'prospective') and a family activity line: no enrollment, no
+ * change to the family's roles or stage, and nobody is emailed.
  */
 export async function saveProspectChild(input: {
 	familyId: string; id?: string; name: string; grade: string; schoolYear: string; by: string; roles: string[]; today?: string;
@@ -606,18 +608,21 @@ export async function saveProspectChild(input: {
 	return { ok: true, id, changed: true };
 }
 
-/** Remove a prospective child staff added (or one no application still lists). Nobody is emailed. */
+/**
+ * Remove a prospective child no application or enrollment points at. Deletes only
+ * that children row (plus a family activity line); roles, stage and email untouched.
+ */
 export async function removeProspectChild(input: { familyId: string; id: string; by: string; roles: string[] }): Promise<Result> {
 	await dbReady();
 	const allowed = await prospectFamily(input.familyId, input.roles);
 	if (!allowed.ok) return allowed;
 	const [child] = await db()`select id, name, grade, school_year from children where id = ${input.id} and family_id = ${input.familyId} and kind = 'prospective'`;
 	if (!child) return { ok: false, error: 'That child is no longer on this family. Reload and try again.' };
-	const [used] = await db()`
-		select exists (select 1 from enrollments where child_id = ${input.id}) as enrolled,
-			exists (select 1 from applications where child_id = ${input.id} or students @> ${db().json([{ childId: input.id }])}::jsonb) as applied`;
-	if (used.applied) return { ok: false, error: `${child.name} is on an application. Remove them from the application instead.` };
-	if (used.enrolled) return { ok: false, error: `${child.name} has an enrollment record and can’t be removed here.` };
+	// A child an application or an enrollment points at is changed there, not deleted here.
+	const [application] = await db()`select school_year from applications where child_id = ${input.id} or students @> ${db().json([{ childId: input.id }])}::jsonb order by school_year desc limit 1`;
+	if (application) return { ok: false, error: `Can’t remove ${child.name}: they’re on the family’s ${application.school_year} application. Remove them from it on the Applications page instead.` };
+	const [enrollment] = await db()`select school_year, status from enrollments where child_id = ${input.id} order by school_year desc limit 1`;
+	if (enrollment) return { ok: false, error: `Can’t remove ${child.name}: they have a ${enrollment.school_year} enrollment record (${enrollment.status}). Change it on the Applications page instead.` };
 	await db()`delete from children where id = ${input.id} and family_id = ${input.familyId} and kind = 'prospective'`;
 	await logFamilyActivity(input.familyId, 'note', input.by, `Removed child ${childSummary(String(child.name), enrollmentGrade(String(child.grade)) || String(child.grade) || '?', String(child.school_year) || '?')}. No email sent.`);
 	return { ok: true };

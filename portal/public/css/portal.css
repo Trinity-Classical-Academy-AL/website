@@ -2998,3 +2998,10 @@ button.tb-d:focus-visible,.tb-step:focus-visible{outline:2px solid var(--forest)
 .m .t.al-t td.al-to{grid-column:1;grid-row:2;font-size:13px;color:var(--soft)}
 .m .t.al-t td.al-when{grid-column:2;grid-row:2;justify-self:end;font-size:12px}
 .m .t.al-t td.al-subj{grid-column:1/-1;grid-row:3;font-size:13px;color:var(--mute)}
+/* Tools for every area (Messages): pinned at the sidebar's foot, under a hairline, above Collapse. Never part of an area's tabs. */
+.side>.nav-tools{flex:none;padding:var(--s2) var(--s3) 0;border-top:1px solid var(--line)}
+.shell-d .side>.nav-tools{flex:none;overflow:visible}
+.side>.nav-tools+.side-collapse{margin-top:0;padding-top:1px;border-top:0}
+.side-collapsed .side>.nav-tools{padding:var(--s2) var(--s2) 0}
+.root .mmenu a.nav-tool{display:flex;align-items:center;gap:10px}
+.root .mmenu a.nav-tool svg{flex:none;width:19px;height:19px;color:var(--mute)}

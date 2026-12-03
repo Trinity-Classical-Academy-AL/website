@@ -137,7 +137,8 @@ function loadBadges() {
 		.then((response) => (response.ok ? response.json() : {}))
 		.then((counts: Record<string, number>) => {
 			for (const link of links) {
-				const count = counts[link.dataset.badge || ''] || 0;
+				// One link can count several inboxes (Messages for a teacher who is also a parent).
+				const count = (link.dataset.badge || '').split(' ').reduce((sum, key) => sum + (counts[key] || 0), 0);
 				let badge = link.querySelector<HTMLElement>('.nav-badge');
 				if (!count) { badge?.remove(); continue; }
 				if (!badge) { badge = document.createElement('span'); badge.className = 'nav-badge'; link.append(badge); }
@@ -152,3 +153,24 @@ document.addEventListener('astro:page-load', () => {
 	if ('requestIdleCallback' in window) (window as any).requestIdleCallback(loadBadges, { timeout: 1500 });
 	else setTimeout(loadBadges, 200);
 });
+
+// The active area travels with the person, not the URL. Shared pages (Documents is under /staff for
+// Teacher and Admin alike; Messages and Settings belong to every area) render in the area named by this
+// cookie, so a tab can never move someone to another area. The page records its own area on load and
+// when its window regains focus (two windows in two areas), and a link that names an area (the
+// switcher, the phone menu's sections) hands that one over before the request, including prefetches.
+const AREA_COOKIE = 'portal_area';
+const pageArea = () => document.querySelector<HTMLElement>('[data-portal-area]')?.dataset.portalArea;
+function hintArea(area: string | undefined) {
+	if (!area || !/^[a-z]+$/.test(area)) return;
+	document.cookie = `${AREA_COOKIE}=${area}; path=/; samesite=lax${location.protocol === 'https:' ? '; secure' : ''}`;
+}
+const linkArea = (event: Event) => {
+	// Links, clickable rows and forms: anything that may navigate from this page.
+	const link = event.target instanceof Element ? event.target.closest<HTMLElement>('a[href], [data-href], form') : null;
+	if (link) hintArea(link.dataset.area || pageArea());
+};
+for (const type of ['pointerdown', 'focusin', 'click', 'submit']) document.addEventListener(type, linkArea, true);
+document.addEventListener('astro:page-load', () => hintArea(pageArea()));
+window.addEventListener('focus', () => hintArea(pageArea()));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') hintArea(pageArea()); });

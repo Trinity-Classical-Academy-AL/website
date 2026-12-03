@@ -4,7 +4,7 @@ import { writeFileSync } from 'node:fs';
 process.env.ADMISSIONS_STORE = 'file';
 process.env.FAMILY_SESSION_SECRET ||= 'ci-family-secret';
 
-const { db, dbReady, hashPassword, issueFamilySession, saveSchoolDocument, saveSchoolForm, addTourSlot, schoolYearOf } = await import('@tca/school');
+const { db, dbReady, hashPassword, issueFamilySession, saveSchoolDocument, saveSchoolForm, addTourSlot, schoolYearOf, createDoc } = await import('@tca/school');
 await dbReady();
 
 const stamp = Date.now();
@@ -15,6 +15,11 @@ const bea = { id: randomUUID(), email: `bea-${stamp}@example.com`, name: 'Bea Co
 const pat = { id: randomUUID(), email: `pat-${stamp}@example.com`, name: 'Pat Lee' };
 const office = { id: randomUUID(), email: `office-${stamp}@trinityclassical.academy`, name: 'Office' };
 const developer = { id: randomUUID(), email: `dev-${stamp}@trinityclassical.academy`, name: 'Dev Person' };
+// Sidebar areas: a head of school who teaches (Admin + Teacher), a teacher whose child is enrolled
+// (Teacher + Family: two inboxes), and a 7th grader with their own sign-in.
+const headTeacher = { id: randomUUID(), email: `head-${stamp}@trinityclassical.academy`, name: 'Hal Reyes' };
+const teacherParent = { id: randomUUID(), email: `tp-${stamp}@example.com`, name: 'Tess Park' };
+const kid = { id: randomUUID(), email: `kid-${stamp}@example.com`, name: 'Kim Vale', studentEmail: `kim-${stamp}@example.com` };
 
 async function family(row, roles, passwordHash = '') {
 	await db()`insert into families (id, name, email, phone, password_hash, roles) values (${row.id}, ${row.name}, ${row.email}, ${''}, ${passwordHash}, ${roles})`;
@@ -29,12 +34,21 @@ await family(pat, ['prospect'], hash);
 // The office runs People and Hiring too: existing admins become super admins on release (super_admin_v1).
 await family(office, ['admin', 'super_admin']);
 await family(developer, ['developer']);
+await family(headTeacher, ['staff', 'admin']);
+await family(teacherParent, ['guardian', 'staff']);
+await family(kid, ['guardian']);
 const adaStudent = randomUUID();
 const beaStudent = randomUUID();
+const tessStudent = randomUUID();
+const kimStudent = randomUUID();
 await db()`insert into children (id, family_id, kind, name, grade) values (${adaStudent}, ${ada.id}, 'student', ${'Noah Brook'}, ${'3'})`;
 await db()`insert into children (id, family_id, kind, name, grade) values (${beaStudent}, ${bea.id}, 'student', ${'Mia Cole'}, ${'6'})`;
-// Enrolled this year: that is what makes Ada's and Bea's households guardians.
-for (const [child, grade] of [[adaStudent, '3'], [beaStudent, '6']]) await db()`insert into enrollments (id, child_id, school_year, grade, status) values (${randomUUID()}, ${child}, ${schoolYearOf()}, ${grade}, 'enrolled')`;
+await db()`insert into children (id, family_id, kind, name, grade) values (${tessStudent}, ${teacherParent.id}, 'student', ${'Theo Park'}, ${'4'})`;
+await db()`insert into children (id, family_id, kind, name, grade) values (${kimStudent}, ${kid.id}, 'student', ${'Kim Vale'}, ${'7'})`;
+// Enrolled this year: that is what makes these households guardians.
+for (const [child, grade] of [[adaStudent, '3'], [beaStudent, '6'], [tessStudent, '4'], [kimStudent, '7']]) await db()`insert into enrollments (id, child_id, school_year, grade, status) values (${randomUUID()}, ${child}, ${schoolYearOf()}, ${grade}, 'enrolled')`;
+// Kim's own sign-in: a family email tied to the child.
+await db()`insert into family_emails (id, family_id, email, is_primary, verified_at, roles, child_id) values (${randomUUID()}, ${kid.id}, ${kid.studentEmail}, ${false}, ${new Date().toISOString()}, ${[]}, ${kimStudent})`;
 
 const pdf = new TextEncoder().encode('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF');
 const privateDoc = await saveSchoolDocument({
@@ -68,6 +82,9 @@ const form = await saveSchoolForm({
 	publish: true,
 });
 if (!form.ok) throw new Error(form.error);
+// A handbook draft in review (Documents › Handbooks & policies), shared by Teacher and Admin.
+const handbook = await createDoc({ title: `Staff handbook ${stamp}`, description: '', audience: 'staff', by: office.email });
+if (!handbook.ok) throw new Error(handbook.error);
 
 // Local fixtures: tour reads no longer create dates at runtime.
 const tourSlot = await addTourSlot({ date: '2028-05-21', start: '10:00', end: '11:00', capacity: 12, capacityUnit: 'people', published: true });
@@ -96,6 +113,10 @@ const seed = {
 	password,
 	mailMark,
 	developer,
+	headTeacher,
+	teacherParent,
+	handbook: handbook.slug,
+	kid,
 	tourRequest,
 	pat,
 	ada,
@@ -109,6 +130,9 @@ const seed = {
 		pat: issueFamilySession(pat.id, pat.email),
 		office: issueFamilySession(office.id, office.email),
 		developer: issueFamilySession(developer.id, developer.email),
+		headTeacher: issueFamilySession(headTeacher.id, headTeacher.email),
+		teacherParent: issueFamilySession(teacherParent.id, teacherParent.email),
+		student: issueFamilySession(kid.id, kid.studentEmail),
 	},
 };
 // A school always has this year's terms; making them here keeps one-time setup out of the page query budgets.

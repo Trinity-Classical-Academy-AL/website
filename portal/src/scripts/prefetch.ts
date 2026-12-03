@@ -16,6 +16,9 @@ import { withClientState } from './url-state';
 const TTL = 15_000;
 const INTENT_DELAY = 70;
 const cache = new Map<string, { at: number; html: Promise<string | null> }>();
+// A page shared between sidebar areas renders in the area the area cookie names (see portal-shell.ts),
+// so a copy fetched for one area is never shown in another: the area is part of the key.
+const area = () => /(?:^|;\s*)portal_area=([a-z]+)/.exec(document.cookie)?.[1] ?? '';
 // Downloads, sign-in hand-offs and endpoints are never worth (or safe) fetching early.
 const SKIP = /^\/(auth|dev|api|sign-out|verify|reset|setup)(\/|$)|export|\/file$|\.(csv|pdf)$/;
 
@@ -25,7 +28,7 @@ function keyFor(href: string): string | null {
 	url.hash = '';
 	if (url.origin !== location.origin || SKIP.test(url.pathname)) return null;
 	if (url.pathname === location.pathname && url.search === location.search) return null;
-	return url.href;
+	return `${area()} ${url.href}`;
 }
 
 function warm(href: string) {
@@ -33,7 +36,7 @@ function warm(href: string) {
 	if (!key) return;
 	const hit = cache.get(key);
 	if (hit && Date.now() - hit.at < TTL) return;
-	const html = fetch(key, { headers: { ...internalFetchHeaders, accept: 'text/html' }, credentials: 'same-origin' })
+	const html = fetch(key.slice(key.indexOf(' ') + 1), { headers: { ...internalFetchHeaders, accept: 'text/html' }, credentials: 'same-origin' })
 		.then((response) => {
 			const type = response.headers.get('content-type') || '';
 			return response.ok && !response.redirected && type.includes('text/html') ? response.text() : null;

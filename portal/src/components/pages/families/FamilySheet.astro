@@ -3,6 +3,7 @@ import ContactEmail from './ContactEmail.astro';
 import ActivityFeed from './ActivityFeed.astro';
 import NextStepCard from './NextStepCard.astro';
 import EnrollSheet from './EnrollSheet.astro';
+import ChildSheet from './ChildSheet.astro';
 import Timeline from '../../ui/Timeline.astro';
 import Sheet from '../../ui/Sheet.astro';
 import SheetHeader from '../../ui/SheetHeader.astro';
@@ -12,7 +13,7 @@ import { formatChicago, incomingDate, incomingDetailsText, inquiryDetailsText, t
 import { stageLabel, type FamilyDirectoryView } from '../../../lib/pages/families.ts';
 import { canProposeTour, stepProposesTour } from '../../../lib/next-step.ts';
 interface Props { view: FamilyDirectoryView }
-const { selected: row, focus, feed, by, csrf, error, closeUrl, href, contactedLabel, stepOf, enrollDraft } = Astro.props.view;
+const { selected: row, focus, feed, by, csrf, error, closeUrl, href, contactedLabel, stepOf, enrollDraft, kids, childSheet, childFailed } = Astro.props.view;
 const step = row ? stepOf(row) : null;
 const cap = (text: string) => text ? text[0].toUpperCase() + text.slice(1) : text;
 // Where an inquiry came in, in plain words (row.source is an internal form name).
@@ -28,7 +29,8 @@ const surname = (row?.name || '').trim().split(/\s+/).at(-1) || row?.emails[0] |
 // No tour to change: the Tour row offers one (unless the next step's button already does).
 const offerTour = !!row && canProposeTour(row) && !stepProposesTour(step);
 ---
-{row && enrollDraft && row.account ? <EnrollSheet familyId={row.account.id} name={row.name || row.emails[0]} csrf={csrf} error={error} draft={enrollDraft} openUrl={href({ family: row.key, enroll: '1' })} closeUrl={href({ family: row.key })} />
+{row && childSheet && row.account ? <ChildSheet child={childSheet} familyId={row.account.id} name={row.name || row.emails[0]} csrf={csrf} error={childFailed ? error : undefined} openUrl={href({ family: row.key, child: childSheet.id || 'new' })} closeUrl={href({ family: row.key })} />
+: row && enrollDraft && row.account ? <EnrollSheet familyId={row.account.id} name={row.name || row.emails[0]} csrf={csrf} error={error} draft={enrollDraft} openUrl={href({ family: row.key, enroll: '1' })} closeUrl={href({ family: row.key })} />
 : row && <Sheet openUrl={href({ family: row.key })} closeUrl={closeUrl} dialog={{ role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Family details' }}>
 	<SheetHeader closeHref={closeUrl}><div class="sh-tt sh-tt-row"><h2 class="h2">{row.name || row.emails[0]}</h2>{profile && <a class="sh-ic sh-open" href={profile} aria-label="Open full family page" title="Open full family page"><Icon name="expand" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" /></a>}</div></SheetHeader>
 	<SheetBody>
@@ -39,7 +41,8 @@ const offerTour = !!row && canProposeTour(row) && !stepProposesTour(step);
 				{row.emails.map((email, index) => <div><dt>{index === 0 ? (row.emails.length > 1 ? 'Emails' : 'Email') : ''}</dt><dd>{emailId ? <ContactEmail id={emailId} email={email} csrf={csrf} label={contactedLabel} account={!!row.account} /> : <a href={`mailto:${email}`}>{email}</a>}</dd></div>)}
 				{row.phone && <div><dt>Phone</dt><dd><a href={`tel:${row.phone}`}>{row.phone}</a></dd></div>}
 				<div><dt>Stage</dt><dd class="kv-flow"><span class:list={['badge', row.stage === 'enrolled' ? 'b-green' : 'b-gray']}>{stageLabel(row.stage)}</span>{row.priorYear && <span class="badge b-gray">Prior year</span>}{canEnroll && <a class="btn btn-s btn-sm" href={href({ family: row.key, enroll: '1' })}>Mark as enrolled</a>}</dd></div>
-				{row.children.length > 0 && <div><dt>Children</dt><dd>{row.children.join(', ')}</dd></div>}
+				{canEnroll ? <div><dt>Children</dt><dd class="kv-flow">{kids.map((kid, index) => <><a href={href({ family: row.key, child: kid.id })} title={`Edit ${kid.firstName}`}>{kid.firstName}</a>{index < kids.length - 1 && ', '}</>)}<a class="btn btn-s btn-sm" href={href({ family: row.key, child: 'new' })}>Add child</a></dd></div>
+				: row.children.length > 0 && <div><dt>Children</dt><dd>{row.children.join(', ')}</dd></div>}
 				{(row.tour || offerTour) && <div><dt>Tour</dt><dd class="kv-wrap">{row.tour || 'None'}{offerTour && <> · <a href={href({ family: row.key, tour: '1' })}>Propose a tour time</a></>}</dd></div>}
 				<div><dt>Contacted</dt><dd>{row.contactedAt ? `${incomingDate(row.contactedAt)} · ${row.contactedBy || 'Staff'}` : 'Not yet'}</dd></div>
 				<div><dt>First seen</dt><dd>{formatChicago(row.firstAt, false)}</dd></div>

@@ -4,10 +4,10 @@ import { csrfToken } from '../security.ts';
 import {
 	addFamilyNote, addGuardianEmail, familyTimeline, addIncomingNote, answerJoinRequest, familyTourView, listJoinRequests, getFamily, incomingDate, listFamilyAccounts,
 	listIncoming, listProspectChildren, listApplications, listGuardians, listSignInEmails, listStudents, listUpdateSignups, markContacted, readHouseholdName, 
-	removeStudent, saveHouseholdName, saveStudent, getTourRequest, enrollmentDraft,
+	removeStudent, saveHouseholdName, saveStudent, getTourRequest, enrollmentDraft, prospectChildYears,
 } from '@tca/school';
 import { TOUR_REQUEST_TOASTS, newTour, tourRequestActions } from './tour-request.ts';
-import { buildDirectory, familyFeed, interviewDates, markEnrolledFrom, nextStepActions } from './families.ts';
+import { buildDirectory, familyFeed, interviewDates, markEnrolledFrom, nextStepActions, removeProspectChildFrom, saveProspectChildFrom, childDraftFrom, childSheetView, type ChildDraft } from './families.ts';
 import { canProposeTour, nextStep } from '../next-step.ts';
 
 /**
@@ -24,6 +24,8 @@ export async function loadFamily(Astro: AstroGlobal, family: NonNullable<AstroGl
 	const contactSaved = (result: object) => 'error' in result ? { error: String(result.error) }
 		: 'skipped' in result ? { error: 'Contact updates are available in production.' } : { redirect: self };
 	const tourDraft: Record<string, string> = {};
+	// The Add child / Edit child sheet's last post, so an error reopens it with what was typed.
+	let childDraft = null as ChildDraft | null, childFailed = false;
 	const actionResult = await runActions(Astro, {
 		...nextStepActions(Astro, by),
 		...tourRequestActions((sent) => `${self}?${sent === 'exists' ? 'tour=1&' : ''}tour-sent=${sent}`, tourDraft, by),
@@ -34,6 +36,17 @@ export async function loadFamily(Astro: AstroGlobal, family: NonNullable<AstroGl
 		'remove-student': async (form) => {
 			await removeStudent(String(form.get('id') ?? ''), subject.id);
 			return { redirect: self };
+		},
+		// Prospective families: add, edit or remove a child by hand. No email.
+		child: async (form) => {
+			childDraft = childDraftFrom(form); childFailed = true;
+			const result = await saveProspectChildFrom(Astro, form, subject.id, by);
+			return result.ok ? { redirect: `${self}?child-saved=1` } : { error: result.error };
+		},
+		'remove-child': async (form) => {
+			childFailed = true;
+			const result = await removeProspectChildFrom(Astro, form, subject.id, by);
+			return result.ok ? { redirect: `${self}?child-removed=1` } : { error: result.error };
 		},
 		guardian: async (form) => redirectOnSuccess(await addGuardianEmail({ familyId: subject.id, email: String(form.get('email') ?? ''), label: String(form.get('label') ?? '') }), `${self}?added=1`),
 		// Same form as the Families sheet: enrolls the children, no email.
@@ -83,14 +96,19 @@ export async function loadFamily(Astro: AstroGlobal, family: NonNullable<AstroGl
 	const sheet = Astro.url.searchParams.get('sheet');
 	const editing = students.find((student) => student.id === Astro.url.searchParams.get('student'));
 	const [editFirst, ...editRest] = (editing?.name ?? '').split(' ');
+	// Prospective families: ?sheet=child adds one, ?child=<id> edits one (an error reopens the same sheet).
+	const childId = childDraft?.id || Astro.url.searchParams.get('child') || '';
+	const editingChild = childId ? kids.children.find((child) => child.id === childId) ?? null : null;
+	const childSheet = subject.roles.includes('guardian') ? null
+		: childDraft || sheet === 'child' || editingChild ? childSheetView(editingChild, childDraft, prospectChildYears()) : null;
 	const toast = toastFrom(Astro.url, {
 		...TOUR_REQUEST_TOASTS,
-		saved: 'Student saved.', added: 'Email added.', renamed: 'Family name saved.', merged: 'Families combined.', declined: 'Request declined.',
+		saved: 'Student saved.', 'child-saved': 'Child saved. No email was sent.', 'child-removed': 'Child removed. No email was sent.', added: 'Email added.', renamed: 'Family name saved.', merged: 'Families combined.', declined: 'Request declined.',
 		enrolled: (value) => `Marked enrolled. No email was sent.${value === '1' ? '' : ` ${value}`}`,
 	});
 	return {
 		subject, householdName, displayName: householdName || subject.name || subject.email, self, csrf, error: actionResult.error, by, students, emails, guardians, kids, tours, requests, directory, focus, feed, step, activity,
-		grades, sheet, editing, editFirst, editRest, toast, tourRequest, tourDraft,
+		grades, sheet, editing, editFirst, editRest, toast, childSheet, childFailed, tourRequest, tourDraft,
 		// Mark as enrolled: rendered hidden for any prospective family, so ?enroll=1 opens at once.
 		enrollDraft: subject.roles.includes('guardian') ? null : await enrollmentDraft(subject.id),
 		enrolling: Astro.url.searchParams.get('enroll') === '1',

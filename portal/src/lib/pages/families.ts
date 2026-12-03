@@ -4,6 +4,7 @@ import {
 	listUpdateSignups, listHiddenFamilies, markContacted, markProspectEmailed, toCsv,
 	listApplications, syncApplications, type Application, type FamilyAccount, type IncomingRow,
 	createTeacherApplication, db, resendClassReachLink, setApplicationStatus, getTourRequest, enrollmentDraft, markFamilyEnrolled,
+	enrollmentGrade, listProspectChildren, prospectChildYears, removeProspectChild, saveProspectChild, type ProspectChild,
 } from '@tca/school';
 import { newTour, tourRequestActions, withParams } from './tour-request.ts';
 import { ACTION_KEYS, STEP_KEYS, canProposeTour, nextStep, type NextStep, type StepKey } from '../next-step.ts';
@@ -200,6 +201,39 @@ export async function markEnrolledFrom(Astro: AstroGlobal, form: FormData, by: s
 	});
 }
 
+/**
+ * The Add child / Edit child sheet's form (ChildSheet.astro), on the family page
+ * and the Families sheet: a prospective family's child by hand. No email.
+ */
+export type ChildDraft = { id: string; first: string; last: string; grade: string; schoolYear: string };
+export const childDraftFrom = (form: FormData): ChildDraft => ({
+	id: String(form.get('id') || ''), first: String(form.get('first') || ''), last: String(form.get('last') || ''),
+	grade: String(form.get('grade') || ''), schoolYear: String(form.get('year') || ''),
+});
+export async function saveProspectChildFrom(Astro: AstroGlobal, form: FormData, familyId: string, by: string) {
+	const draft = childDraftFrom(form);
+	return saveProspectChild({
+		familyId, id: draft.id || undefined, name: `${draft.first} ${draft.last}`, grade: draft.grade, schoolYear: draft.schoolYear,
+		by, roles: Astro.locals.roles ?? [],
+	});
+}
+export async function removeProspectChildFrom(Astro: AstroGlobal, form: FormData, familyId: string, by: string) {
+	return removeProspectChild({ familyId, id: String(form.get('id') || ''), by, roles: Astro.locals.roles ?? [] });
+}
+
+/** What the child sheet shows: the child being edited (or a new one), with what was typed on an error. */
+export function childSheetView(child: ProspectChild | null, draft: ChildDraft | null, years: string[]) {
+	const [first = '', ...rest] = (child?.firstName ?? '').split(' ');
+	const schoolYear = draft?.schoolYear || child?.schoolYear || years[0];
+	return {
+		id: child?.id ?? '', name: child?.firstName ?? '',
+		first: draft ? draft.first : first, last: draft ? draft.last : rest.join(' '),
+		grade: enrollmentGrade(draft ? draft.grade : child?.grade ?? ''),
+		schoolYear, years: years.includes(schoolYear) ? years : [...years, schoolYear],
+	};
+}
+export type ChildSheetView = ReturnType<typeof childSheetView>;
+
 /** Each family's booked interview (latest), by family id. */
 export async function interviewDates(): Promise<Map<string, { date: string; when: string }>> {
 	return new Map((await db()`
@@ -214,12 +248,13 @@ export const findFamily = (rows: DirectoryFamily[], key: string | null) => key
 
 export async function loadFamilyDirectory(Astro: AstroGlobal, family: NonNullable<AstroGlobal['locals']['family']>) {
 	const csrf = csrfToken(Astro.cookies, Astro.url.protocol === 'https:');
-	const base = new URL(Astro.url); for (const key of ['family', 'tour', 'tour-sent', 'enroll', 'enrolled']) base.searchParams.delete(key);
+	const base = new URL(Astro.url); for (const key of ['family', 'tour', 'tour-sent', 'enroll', 'enrolled', 'child', 'child-saved', 'child-removed']) base.searchParams.delete(key);
 	const closeUrl = base.pathname + base.search;
 	const by = Astro.locals.sessionEmail || family.email || family.name;
 	const saved = <T extends object>(result: T | { error: string } | { skipped: string }) =>
 		'error' in result ? { error: result.error } : 'skipped' in result ? { error: 'Contact updates are available in production.' } : { redirect: closeUrl };
 	const tourDraft: Record<string, string> = {};
+	let childDraft = null as ChildDraft | null, childFailed = false;
 	const result = await runActions(Astro, {
 		'email-account': async (form) => saved(await markProspectEmailed(String(form.get('id') || ''), by)),
 		emailed: async (form) => saved(await markContacted(String(form.get('id') || ''), by, 'emailed')),
@@ -236,6 +271,17 @@ export async function loadFamilyDirectory(Astro: AstroGlobal, family: NonNullabl
 			const outcome = await markEnrolledFrom(Astro, form, by);
 			if (!outcome.ok) return { error: outcome.error };
 			return { redirect: `/admin/families?${new URLSearchParams({ tab: 'enrolled', family: String(form.get('family')), enrolled: outcome.warnings.join(' ') || '1' })}` };
+		},
+		// Add child / Edit child (?family=…&child=new|<id>): back to the family's sheet, no email.
+		child: async (form) => {
+			childDraft = childDraftFrom(form); childFailed = true;
+			const outcome = await saveProspectChildFrom(Astro, form, String(form.get('family') || ''), by);
+			return outcome.ok ? { redirect: withParams(Astro.url, { child: '', 'child-saved': '1' }) } : { error: outcome.error };
+		},
+		'remove-child': async (form) => {
+			childFailed = true;
+			const outcome = await removeProspectChildFrom(Astro, form, String(form.get('family') || ''), by);
+			return outcome.ok ? { redirect: withParams(Astro.url, { child: '', 'child-removed': '1' }) } : { error: outcome.error };
 		},
 		// The family's tour request sheet (?family=…&tour=1): back to their sheet after.
 		// A family that already has a tour sees it (exists) instead of starting another.
@@ -296,6 +342,12 @@ export async function loadFamilyDirectory(Astro: AstroGlobal, family: NonNullabl
 		: params.get('tour') === '1' && selected && canProposeTour(selected) ? await newTour(selected) : null;
 	// "Mark as enrolled" (?family=…&enroll=1) opens its form in place of the sheet. Needs a portal account to hold the children.
 	const enrollDraft = params.get('enroll') === '1' && selected?.account && selected.stage !== 'enrolled' ? await enrollmentDraft(selected.account.id) : null;
+	// A prospective family's children by hand: listed in the sheet, ?child=new adds one, ?child=<id> edits one.
+	const prospect = selected?.account && selected.stage !== 'enrolled' ? selected.account : null;
+	const kids = prospect ? (await listProspectChildren(prospect.id)).children : [];
+	const childParam = prospect ? params.get('child') : null;
+	const editingChild = childParam && childParam !== 'new' ? kids.find((kid) => kid.id === childParam) ?? null : null;
+	const childSheet = childParam === 'new' || editingChild ? childSheetView(editingChild, childDraft, prospectChildYears()) : null;
 	const href = (changes: Record<string, string>) => {
 		const url = new URL(base);
 		for (const [key, value] of Object.entries(changes)) value ? url.searchParams.set(key, value) : url.searchParams.delete(key);
@@ -303,7 +355,7 @@ export async function loadFamilyDirectory(Astro: AstroGlobal, family: NonNullabl
 	};
 	return {
 		csrf, error: result.error, by, tab, stage, filter, activity, contacted, q, next,
-		visible, selected, focus, feed, href, closeUrl, joining, tourRequest, tourDraft, enrollDraft,
+		visible, selected, focus, feed, href, closeUrl, joining, tourRequest, tourDraft, enrollDraft, kids, childSheet, childFailed,
 		stepOf: (row: DirectoryFamily) => steps.get(row.key)!,
 		// How many families need the office, by step (for the list's filter).
 		stepCounts: Object.fromEntries(STEP_KEYS.map((item) => [item.value, rows.filter((row) => row.stage !== 'enrolled' && steps.get(row.key)!.key === item.value).length])) as Record<StepKey, number>,

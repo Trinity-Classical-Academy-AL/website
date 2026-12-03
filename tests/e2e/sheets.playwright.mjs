@@ -269,6 +269,79 @@ try {
    await db()`delete from families where id=${fam.id}`;
   }
  }
+ // Michelle's ask: enter a prospective family's children by hand (Families sheet and family page), fix or remove one,
+ // then Mark as enrolled starts from them. Nobody is emailed.
+ {
+  const fam={id:randomUUID(),email:`addchild-${Date.now()}@example.com`,name:'Robin Addchild-E2E'};
+  await db()`insert into families (id, name, email, phone, password_hash, roles) values (${fam.id}, ${fam.name}, ${fam.email}, '', '', ${['prospect']})`;
+  await db()`insert into family_emails (id, family_id, email, is_primary, roles) values (${randomUUID()}, ${fam.id}, ${fam.email}, true, ${[]})`;
+  const context=await browser.newContext({viewport:{width:1440,height:1000}});
+  try {
+   await context.route('**/*',route=>new URL(route.request().url()).origin===base?route.continue():route.abort());
+   await context.addCookies([{name:'tca_family_session',value:seed.cookies.office,url:base}]);
+   const page=await context.newPage(); page.setDefaultTimeout(10000);
+   const sheet=()=>page.locator('.ssheet:visible');
+   const emailsBefore=(await db()`select count(*)::int as n from email_log`)[0].n;
+   // From the Families sheet: Add child.
+   await page.goto(`${base}/admin/families?tab=prospects&q=Addchild-E2E&family=${fam.id}`,{waitUntil:'networkidle'});
+   await sheet().locator('dd').getByRole('link',{name:'Add child',exact:true}).click();
+   await page.waitForURL(url=>url.searchParams.get('child')==='new'&&url.searchParams.get('family')===fam.id);
+   await sheet().getByText('This records a prospective child on the family. It does not enroll them or send any email.',{exact:true}).waitFor();
+   await sheet().getByRole('button',{name:'Save',exact:true}).click();
+   assert.equal(await sheet().locator('[name=first]').evaluate(input=>input.validity.valueMissing),true,'a name is required');
+   await sheet().locator('[name=first]').fill('Sky');
+   await sheet().locator('[name=last]').fill('Addchild');
+   await sheet().locator('[name=grade]').selectOption('3');
+   await sheet().getByRole('button',{name:'Save',exact:true}).click();
+   await page.getByText('Child saved. No email was sent.',{exact:true}).waitFor();
+   await sheet().locator('dd').getByRole('link',{name:'Sky Addchild',exact:true}).waitFor();
+   // A second, added by mistake, then removed from the family page (with a confirm).
+   await sheet().locator('dd').getByRole('link',{name:'Add child',exact:true}).click();
+   await sheet().locator('[name=first]').fill('Typo');
+   await sheet().locator('[name=grade]').selectOption('K');
+   await sheet().getByRole('button',{name:'Save',exact:true}).click();
+   await page.getByText('Child saved. No email was sent.',{exact:true}).waitFor();
+   await page.goto(`${base}/admin/families/${fam.id}`,{waitUntil:'networkidle'});
+   const panel=page.locator('section.panel',{has:page.getByRole('heading',{name:'Children',exact:true})});
+   await panel.getByRole('link',{name:'Add child',exact:true}).waitFor();
+   await panel.getByRole('link',{name:/Typo/}).click();
+   await sheet().getByRole('heading',{name:'Edit child',exact:true}).waitFor();
+   await sheet().getByRole('button',{name:'Remove',exact:true}).click();
+   await page.getByRole('alertdialog').getByRole('button',{name:'Remove',exact:true}).click();
+   await page.getByText('Child removed. No email was sent.',{exact:true}).waitFor();
+   assert.equal(await panel.getByRole('link',{name:/Typo/}).count(),0);
+   // Edit the first child's grade.
+   await panel.getByRole('link',{name:/Sky Addchild/}).click();
+   assert.equal(await sheet().locator('[name=grade]').inputValue(),'3');
+   await sheet().locator('[name=grade]').selectOption('4');
+   await sheet().getByRole('button',{name:'Save',exact:true}).click();
+   await page.getByText('Child saved. No email was sent.',{exact:true}).waitFor();
+   await panel.getByText('Grade 4',{exact:false}).waitFor();
+   // Adding, removing and editing left only a prospective child: no enrollment, still a prospect, nothing emailed.
+   const [held]=await db()`select (select count(*)::int from enrollments e join children c on c.id=e.child_id where c.family_id=${fam.id}) as enrollments,
+    (select array_agg(kind) from children where family_id=${fam.id}) as kinds, (select roles from families where id=${fam.id}) as roles, (select count(*)::int from email_log) as emails`;
+   assert.deepEqual({...held},{enrollments:0,kinds:['prospective'],roles:['prospect'],emails:emailsBefore});
+   await page.goto(`${base}/admin/families?tab=prospects&q=Addchild-E2E`,{waitUntil:'networkidle'});
+   assert.equal(await page.locator('main tr').filter({hasText:fam.name,visible:true}).count(),1,'still under Prospects');
+   // Mark as enrolled starts from the hand-added child, with the grade staff picked.
+   const [sky]=await db()`select id, school_year from children where family_id=${fam.id}`;
+   await page.goto(`${base}/admin/families/${fam.id}?enroll=1`,{waitUntil:'networkidle'});
+   assert.deepEqual(await sheet().locator('input[name=child]').evaluateAll(nodes=>nodes.map(node=>node.value)),[sky.id]);
+   assert.equal(await sheet().locator(`[name="grade-${sky.id}"]`).inputValue(),'4');
+   await sheet().locator('[name=year]').selectOption(sky.school_year);
+   await sheet().getByRole('button',{name:'Mark as enrolled',exact:true}).click();
+   await page.getByText('Marked enrolled. No email was sent.',{exact:true}).waitFor();
+   const students=page.locator('section.panel',{has:page.getByRole('heading',{name:'Students',exact:true})});
+   await students.getByRole('link',{name:/Sky Addchild/}).waitFor();
+   const kids=await db()`select c.kind, c.name, e.grade, e.status from children c left join enrollments e on e.child_id=c.id where c.family_id=${fam.id}`;
+   assert.deepEqual(kids.map(row=>[row.kind,row.name,row.grade,row.status]),[['student','Sky Addchild','4','enrolled']],'one student, no twin');
+   assert.equal((await db()`select count(*)::int as n from email_log`)[0].n,emailsBefore,'no email from adding, editing, removing or enrolling');
+   console.log('add child: prospect sheet and family page checks passed');
+  } finally {
+   await context.close();
+   await db()`delete from families where id=${fam.id}`;
+  }
+ }
  for(const width of [1440,390]) {
   const context=await browser.newContext({viewport:{width,height:width===1440?1000:844}});
   await context.route('**/*',route=>new URL(route.request().url()).origin===base?route.continue():route.abort());

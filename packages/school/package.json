@@ -6,7 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./time": "./src/time.ts",
-    "./doc-text": "./src/doc-text.ts"
+    "./doc-text": "./src/doc-text.ts",
+    "./document-access": "./src/document-access.ts"
   },
   "dependencies": {
     "@netlify/blobs": "^10.7.9",

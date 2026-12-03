@@ -173,7 +173,7 @@ const ENROLL_EMAILS = JSON.stringify({
 					<p class="app-full"><span class:list={['badge', selected.fullApplication.status === 'submitted' ? 'b-green' : selected.fullApplication.status === 'draft' ? 'b-gold' : 'b-gray']}>{selected.fullApplication.status === 'submitted' ? 'Submitted' : selected.fullApplication.status === 'draft' ? 'In progress' : 'Not started'}</span>
 						{selected.fullApplication.status === 'submitted' && <a href={`/admin/forms/${selected.fullApplication.formId}?submission=${selected.fullApplication.assignmentId}`}>View answers</a>}</p>
 				) : hasApplicationForm ? <p class="mute small">It goes out when the family is approved.</p>
-					: <p class="dc-note">No full application form yet. <a href="/admin/documents?tab=forms&sheet=form">Create one</a> and set “Used for” to Full application; approved families get it right away.</p>}
+					: <p class="dc-note">No full application form yet. <a href="/admin/forms?sheet=form">Create one</a> and set “Used for” to Full application; approved families get it right away.</p>}
 			</section>}
 			<section class="sh-sec">
 				<h3 class="sh-k">Interview notes</h3>

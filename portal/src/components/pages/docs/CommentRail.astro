@@ -5,7 +5,8 @@ import { type DocThread } from '@tca/school';
  * Comments beside the document (Google Docs style). On a wide screen the cards sit
  * next to the passage they quote (scripts/doc-review.ts lines them up); on a phone the
  * rail is a side sheet opened from the Comments button. The composer is filled in by
- * selecting text in the document. Archived versions are read-only.
+ * selecting text in the document. Only a draft shows the rail: published and archived
+ * versions take no comments (school-docs commentLock).
  */
 interface Props {
 	threads: DocThread[];

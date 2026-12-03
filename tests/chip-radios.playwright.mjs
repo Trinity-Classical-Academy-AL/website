@@ -7,7 +7,7 @@ const groups = [
 	{ name: 'type', kind: 'chip', options: ['Campus tour', 'Open house', 'Info night'] },
 	{ name: 'clickAction', kind: 'chip', options: ['Open the flyer popup', 'Go to a link'] },
 	{ name: 'mode', kind: 'chip', options: ['Confirmed visit', 'Proposed time (family accepts)'] },
-	{ name: 'audience', kind: 'chip', options: ['Everyone', 'A grade', 'A family'] },
+	{ name: 'audience', kind: 'chip', options: ['Families and staff', 'One grade', 'One family'] },
 	{ name: 'yesno', kind: 'chip', options: ['Yes', 'No'] },
 	{ name: 'slotId', kind: 'optc', options: ['Wednesday morning', 'Saturday open house'] },
 ];

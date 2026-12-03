@@ -5,7 +5,7 @@ import { chromium } from 'playwright';
 // Developer → Emails: Templates and Audit log, from the sidebar and the page tabs; search, filters,
 // the detail sheet (sandboxed body, Resend link, legacy rows without a body) and access.
 const base = process.env.PORTAL_E2E_URL || 'http://127.0.0.1:4323';
-const seed = JSON.parse(readFileSync('/tmp/tca-e2e-seed.json', 'utf8'));
+const seed = JSON.parse(readFileSync(process.env.PERF_SEED || '/tmp/tca-e2e-seed.json', 'utf8'));
 const mark = seed.mailMark;
 const shots = process.env.EMAILS_SHOTS_DIR;
 if (shots) mkdirSync(shots, { recursive: true });

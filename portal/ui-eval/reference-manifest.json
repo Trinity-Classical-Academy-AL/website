@@ -4829,8 +4829,8 @@
    "id": "G-DocsSearch",
    "area": "v6",
    "state": "G-DocsSearch",
-   "route": "/g/documents",
-   "code_path": "portal/src/pages/g/documents/index.astro",
+   "route": "/documents",
+   "code_path": "portal/src/pages/documents/index.astro",
    "viewports": [
     {
      "name": "desktop",
@@ -4846,8 +4846,8 @@
    "id": "G-DocsNoResults",
    "area": "v6",
    "state": "G-DocsNoResults",
-   "route": "/g/documents",
-   "code_path": "portal/src/pages/g/documents/index.astro",
+   "route": "/documents",
+   "code_path": "portal/src/pages/documents/index.astro",
    "viewports": [
     {
      "name": "desktop",
@@ -4863,8 +4863,8 @@
    "id": "G-DocsLoading",
    "area": "v6",
    "state": "G-DocsLoading",
-   "route": "/g/documents",
-   "code_path": "portal/src/pages/g/documents/index.astro",
+   "route": "/documents",
+   "code_path": "portal/src/pages/documents/index.astro",
    "viewports": [
     {
      "name": "desktop",
@@ -4880,8 +4880,8 @@
    "id": "G-DocsError",
    "area": "v6",
    "state": "G-DocsError",
-   "route": "/g/documents",
-   "code_path": "portal/src/pages/g/documents/index.astro",
+   "route": "/documents",
+   "code_path": "portal/src/pages/documents/index.astro",
    "viewports": [
     {
      "name": "desktop",
@@ -4897,8 +4897,8 @@
    "id": "G-DocsEmpty",
    "area": "v6",
    "state": "G-DocsEmpty",
-   "route": "/g/documents",
-   "code_path": "portal/src/pages/g/documents/index.astro",
+   "route": "/documents",
+   "code_path": "portal/src/pages/documents/index.astro",
    "viewports": [
     {
      "name": "desktop",
@@ -4914,8 +4914,8 @@
    "id": "G-DocView",
    "area": "v6",
    "state": "G-DocView",
-   "route": "/g/documents/:id",
-   "code_path": "portal/src/pages/g/documents/[id].astro",
+   "route": "/documents?doc=:id",
+   "code_path": "portal/src/pages/documents/index.astro",
    "viewports": [
     {
      "name": "desktop",
@@ -5220,8 +5220,8 @@
    "id": "A-Forms",
    "area": "v6",
    "state": "A-Forms",
-   "route": "/admin/documents?tab=forms",
-   "code_path": "portal/src/pages/admin/documents.astro",
+   "route": "/admin/forms",
+   "code_path": "portal/src/pages/admin/forms/index.astro",
    "viewports": [
     {
      "name": "desktop",
@@ -5237,8 +5237,8 @@
    "id": "A-FormsEmpty",
    "area": "v6",
    "state": "A-FormsEmpty",
-   "route": "/admin/documents?tab=forms",
-   "code_path": "portal/src/pages/admin/documents.astro",
+   "route": "/admin/forms",
+   "code_path": "portal/src/pages/admin/forms/index.astro",
    "viewports": [
     {
      "name": "desktop",
@@ -5254,8 +5254,8 @@
    "id": "A-FormNew",
    "area": "v6",
    "state": "A-FormNew",
-   "route": "/admin/documents?tab=forms",
-   "code_path": "portal/src/pages/admin/documents.astro",
+   "route": "/admin/forms",
+   "code_path": "portal/src/pages/admin/forms/index.astro",
    "viewports": [
     {
      "name": "desktop",
@@ -5271,8 +5271,8 @@
    "id": "A-FormErrors",
    "area": "v6",
    "state": "A-FormErrors",
-   "route": "/admin/documents?tab=forms",
-   "code_path": "portal/src/pages/admin/documents.astro",
+   "route": "/admin/forms",
+   "code_path": "portal/src/pages/admin/forms/index.astro",
    "viewports": [
     {
      "name": "desktop",
@@ -5288,8 +5288,8 @@
    "id": "A-FormSaving",
    "area": "v6",
    "state": "A-FormSaving",
-   "route": "/admin/documents?tab=forms",
-   "code_path": "portal/src/pages/admin/documents.astro",
+   "route": "/admin/forms",
+   "code_path": "portal/src/pages/admin/forms/index.astro",
    "viewports": [
     {
      "name": "desktop",
@@ -5305,8 +5305,8 @@
    "id": "A-FormAssigned",
    "area": "v6",
    "state": "A-FormAssigned",
-   "route": "/admin/documents?tab=forms",
-   "code_path": "portal/src/pages/admin/documents.astro",
+   "route": "/admin/forms",
+   "code_path": "portal/src/pages/admin/forms/index.astro",
    "viewports": [
     {
      "name": "desktop",

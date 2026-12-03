@@ -20,7 +20,7 @@ const family = Astro.locals.family;
 if (!family) return Astro.redirect('/');
 if (Astro.url.searchParams.get('export') === '1') {
 	const tracker = await formTracker(Astro.params.id || '');
-	if (!tracker) return Astro.redirect('/admin/documents?tab=forms');
+	if (!tracker) return Astro.redirect('/admin/forms');
 	return trackerCsv(tracker);
 }
 const secure = Astro.url.protocol === 'https:';
@@ -33,7 +33,7 @@ const actionResult = await runActions(Astro, {
 });
 if ('redirect' in actionResult) return Astro.redirect(actionResult.redirect, actionResult.status);
 const tracker = await formTracker(Astro.params.id || '');
-if (!tracker) return Astro.redirect('/admin/documents?tab=forms');
+if (!tracker) return Astro.redirect('/admin/forms');
 const filter = Astro.url.searchParams.get('status') || 'all';
 // Answer filters: questions with a handful of answers (yes/no, choices, short repeats) can filter the list.
 const submittedRows = tracker.rows.filter((row) => row.status === 'submitted');
@@ -57,11 +57,11 @@ const longDate = (day: string) => new Intl.DateTimeFormat('en-US', { month: 'lon
 const shortDate = (iso: string) => iso ? new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'America/Chicago' }).format(new Date(iso)) : '';
 
 ---
-<PortalLayout title={`${tracker.title} — TCA Portal`} current="/admin/documents" roles={family.roles} name={family.name} email={family.email}>
+<PortalLayout title={`${tracker.title} — TCA Portal`} current="/admin/forms" roles={family.roles} name={family.name} email={family.email}>
 	{toast && <Toast>{toast}</Toast>}
 	{Astro.url.searchParams.get('limited') && <div class="alert alert-err" role="alert"><p class="at">Too many reminders. Wait 15 minutes.</p></div>}
-	<PageHeader actions={{ "class": "acts" }}><div><a class="back" href="/admin/documents?tab=forms">Forms</a><h1>{tracker.title}</h1></div>
-		<Fragment slot="actions"><a class="btn btn-s btn-sm" href={`/admin/documents?tab=forms&sheet=form&form=${tracker.id}&back=tracker`}>Edit form</a><a class="btn btn-s btn-sm" href={`/admin/forms/${tracker.id}?export=1`}>Export CSV</a>{waiting > 0 && <a class="btn btn-p btn-sm" href={`/admin/forms/${tracker.id}?remind=1`}>Remind {waiting}</a>}</Fragment>
+	<PageHeader actions={{ "class": "acts" }}><div><a class="back" href="/admin/forms">Forms</a><h1>{tracker.title}</h1></div>
+		<Fragment slot="actions"><a class="btn btn-s btn-sm" href={`/admin/forms?sheet=form&form=${tracker.id}&back=tracker`}>Edit form</a><a class="btn btn-s btn-sm" href={`/admin/forms/${tracker.id}?export=1`}>Export CSV</a>{waiting > 0 && <a class="btn btn-p btn-sm" href={`/admin/forms/${tracker.id}?remind=1`}>Remind {waiting}</a>}</Fragment>
 	</PageHeader>
 	<section class="ft-sum">
 		<div class="ft-progress">

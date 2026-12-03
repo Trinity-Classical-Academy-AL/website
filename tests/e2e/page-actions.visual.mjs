@@ -21,12 +21,12 @@ if(stage==='diff') {
  process.exitCode=results.some(r=>r.pixels!==0)?1:0;
 } else {
  const base=process.env.PORTAL_E2E_URL || 'http://127.0.0.1:4441'; assert.match(base,/^http:\/\/(127\.0\.0\.1|localhost):\d+$/);
- const seed=JSON.parse(readFileSync('/tmp/tca-e2e-seed.json','utf8')); await dbReady();
+ const seed=JSON.parse(readFileSync(process.env.PERF_SEED || '/tmp/tca-e2e-seed.json','utf8')); await dbReady();
  const assignment=(await guardianForms(seed.ada.id))[0]; const form=(await listAdminForms())[0];
  const routes=[
  ['office','admin-tours','/admin/tours'],['office','admin-tours-add','/admin/tours?sheet=add'],['office','admin-tours-requests','/admin/tours?tab=requests'],
  ['office','admin-events','/admin/events'],['office','admin-events-new','/admin/events?sheet=new'],
- ['office','admin-documents','/admin/documents'],['office','admin-documents-upload','/admin/documents?sheet=upload'],['office','admin-documents-forms','/admin/documents?tab=forms'],
+ ['office','admin-documents','/admin/documents'],['office','admin-documents-upload','/admin/documents?sheet=upload'],['office','admin-documents-forms','/admin/forms'],
  ['office','admin-staff','/admin/people'],['office','admin-staff-invite','/admin/people?sheet=invite'],
  ['office','admin-website','/admin/website'],['office','admin-website-announcements','/admin/website?tab=announcements'],
  ['office','admin-families-id',`/admin/families/${seed.ada.id}`],['office','admin-families-student',`/admin/families/${seed.ada.id}?sheet=student`],

@@ -326,8 +326,19 @@ export async function docThreads(versionId: string, status: 'open' | 'resolved' 
 }
 
 /**
+ * Comments live on drafts only. Published and archived versions are read-only: nothing
+ * creates, replies to, resolves or reopens a comment on them. `null` when the version is a draft.
+ */
+export function commentLock(status: string | null | undefined): string | null {
+	if (status === 'draft') return null;
+	if (status === 'published') return 'Published versions are read-only. Comment on the open draft, or start a new draft.';
+	if (status === 'archived') return 'Archived versions are read-only. Comment on the open draft, or start a new draft.';
+	return 'That version is gone.';
+}
+
+/**
  * Start a thread on a section (anchored to a quoted passage and which occurrence of it),
- * or reply to one. Replying to a resolved thread reopens it. Archived versions are read-only.
+ * or reply to one. Replying to a resolved thread reopens it. Drafts only (`commentLock`).
  */
 export async function addDocComment(input: { sectionId: string; parentId?: string; body: string; quote?: string; occurrence?: number | null; author: DocAuthor }): Promise<Result<{ id: string; threadId: string }>> {
 	await dbReady();
@@ -335,8 +346,10 @@ export async function addDocComment(input: { sectionId: string; parentId?: strin
 	if (!body) return { ok: false, error: 'Write a comment first.', fields: { body: 'Required' } };
 	if (!UUID.test(input.sectionId)) return { ok: false, error: 'That section is gone.' };
 	const sql = db();
-	const [target] = await sql`select s.id, s.body_markdown from document_sections s join document_versions e on e.id = s.version_id where s.id = ${input.sectionId} and e.status <> 'archived'`;
-	if (!target) return { ok: false, error: 'Archived versions are read-only.' };
+	const [target] = await sql`select s.id, s.body_markdown, e.status from document_sections s join document_versions e on e.id = s.version_id where s.id = ${input.sectionId}`;
+	if (!target) return { ok: false, error: 'That section is gone.' };
+	const locked = commentLock(String(target.status));
+	if (locked) return { ok: false, error: locked };
 	let parentId: string | null = null;
 	if (input.parentId) {
 		const [parent] = UUID.test(input.parentId) ? await sql`select id from document_comments where id = ${input.parentId} and section_id = ${input.sectionId} and parent_id is null` : [];
@@ -358,21 +371,25 @@ export async function addDocComment(input: { sectionId: string; parentId?: strin
 	return { ok: true, id, threadId: parentId ?? id };
 }
 
-/** Resolve or reopen a thread (not on archived versions). */
+/** Resolve or reopen a thread. Drafts only (`commentLock`). */
 export async function setDocThreadStatus(id: string, status: 'open' | 'resolved', by: string): Promise<Result> {
 	await dbReady();
 	if (!UUID.test(id)) return { ok: false, error: 'That thread can’t be changed.' };
+	const [found] = await db()`select e.status from document_comments c join document_sections s on s.id = c.section_id join document_versions e on e.id = s.version_id where c.id = ${id} and c.parent_id is null`;
+	if (!found) return { ok: false, error: 'That thread can’t be changed.' };
+	const locked = commentLock(String(found.status));
+	if (locked) return { ok: false, error: locked };
 	const resolved = status === 'resolved';
 	const rows = await db()`update document_comments c set status = ${status}, resolved_by = ${resolved ? by : ''}, resolved_at = ${resolved ? new Date() : null}
 		from document_sections s join document_versions e on e.id = s.version_id
-		where c.id = ${id} and c.parent_id is null and s.id = c.section_id and e.status <> 'archived' returning c.id`;
+		where c.id = ${id} and c.parent_id is null and s.id = c.section_id and e.status = 'draft' returning c.id`;
 	return rows.length ? { ok: true } : { ok: false, error: 'That thread can’t be changed.' };
 }
 
 /**
  * For import scripts (e.g. Google Doc comments): add a thread or reply keyed by an
  * external id, so running an import twice doesn't duplicate anything. The section is
- * found by slug in the given version, or in the document's draft (else published) version.
+ * found by slug in the given version, or in the document's draft. Drafts only, like every comment.
  */
 export async function importDocComment(input: {
 	documentSlug?: string; versionId?: string; sectionSlug: string; externalId: string; source?: string; parentExternalId?: string;
@@ -382,11 +399,12 @@ export async function importDocComment(input: {
 	const sql = db();
 	const source = input.source || 'import';
 	const [target] = input.versionId
-		? await sql`select s.id from document_sections s where s.version_id = ${input.versionId} and s.slug = ${input.sectionSlug}`
-		: await sql`select s.id from document_sections s join document_versions e on e.id = s.version_id join documents d on d.id = e.document_id
-			where d.slug = ${input.documentSlug ?? ''} and s.slug = ${input.sectionSlug} and e.status in ('draft', 'published')
-			order by case e.status when 'draft' then 0 else 1 end limit 1`;
-	if (!target) return { ok: false, error: `No section "${input.sectionSlug}" in that document.` };
+		? await sql`select s.id, e.status from document_sections s join document_versions e on e.id = s.version_id where s.version_id = ${input.versionId} and s.slug = ${input.sectionSlug}`
+		: await sql`select s.id, e.status from document_sections s join document_versions e on e.id = s.version_id join documents d on d.id = e.document_id
+			where d.slug = ${input.documentSlug ?? ''} and s.slug = ${input.sectionSlug} and e.status = 'draft'`;
+	if (!target) return { ok: false, error: input.versionId ? `No section "${input.sectionSlug}" in that version.` : `No section "${input.sectionSlug}" in that document’s draft. Start a draft to import comments.` };
+	const locked = commentLock(String(target.status));
+	if (locked) return { ok: false, error: locked };
 	const [existing] = await sql`select id from document_comments where source = ${source} and external_id = ${input.externalId}`;
 	if (existing) return { ok: true, id: String(existing.id), created: false };
 	let parentId: string | null = null;

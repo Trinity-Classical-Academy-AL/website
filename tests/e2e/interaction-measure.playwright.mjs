@@ -7,7 +7,7 @@ import {chromium} from 'playwright';
 import {db} from '@tca/school';
 import assert from 'node:assert/strict';
 const base=process.env.PORTAL_E2E_URL || 'http://127.0.0.1:4393';
-const seed=JSON.parse(readFileSync('/tmp/tca-e2e-seed.json','utf8'));
+const seed=JSON.parse(readFileSync(process.env.PERF_SEED || '/tmp/tca-e2e-seed.json','utf8'));
 const browser=await chromium.launch({executablePath:process.env.CHROME_PATH || undefined,args:['--no-sandbox']});
 const context=await browser.newContext();await context.addCookies([{name:'tca_family_session',value:seed.cookies.office,url:base}]);
 const page=await context.newPage();page.setDefaultTimeout(15000);

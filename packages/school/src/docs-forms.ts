@@ -9,6 +9,7 @@ import { routeEmail } from './accounts.ts';
 import { saveFlyerBytes, readFlyerBytes } from './flyers.ts';
 import { csvResponse, toCsv } from './csv.ts';
 import type postgres from 'postgres';
+import { canSee, inReadingList, type AccessDoc } from './document-access.ts';
 
 /**
  * Older saves passed JSON.stringify(...) into a jsonb parameter. postgres.js encoded that string again,
@@ -60,41 +61,50 @@ export async function familyStudents(familyId: string): Promise<StudentView[]> {
 	return rows.map((row) => ({ id: String(row.id), name: String(row.name), grade: String(row.grade) }));
 }
 
-function seesDoc(doc: { audience: string; grade: string; familyId: string }, family: FamilyView, students: StudentView[]) {
-	if (!family.roles.includes('guardian') && !family.roles.includes('admin')) return false;
-	if (doc.audience === 'family') return doc.familyId === family.id;
-	if (doc.audience === 'grade') return students.some((student) => student.grade === doc.grade);
-	return doc.audience === 'everyone';
-}
+/** The viewer for the shared document rule (document-access.ts): the household, its roles and its students' grades. */
+const viewerOf = (family: FamilyView, students: StudentView[]) => ({ id: family.id, roles: family.roles, grades: students.map((student) => student.grade) });
+const fileOf = (doc: { audience: string; grade: string; familyId: string }): AccessDoc => ({ kind: 'file', audience: doc.audience, grade: doc.grade, familyId: doc.familyId });
 
+const guardianDocument = (row: Record<string, unknown>) => ({
+	id: String(row.id),
+	title: String(row.title),
+	category: String(row.category),
+	audience: String(row.audience),
+	grade: String(row.grade),
+	familyId: row.family_id ? String(row.family_id) : '',
+	fileName: String(row.file_name),
+	contentType: String(row.content_type),
+	size: Number(row.file_size),
+	updatedAt: row.updated_at ? new Date(row.updated_at as string | Date).toISOString() : '',
+});
+
+/** Published files on this person's Documents page (families, staff and admins alike; see `inReadingList`). */
 export async function listGuardianDocuments(family: FamilyView, query = '') {
 	await dbReady();
 	const students = await familyStudents(family.id);
+	const viewer = viewerOf(family, students);
 	const rows = await db()`
 		select id, title, category, audience, grade, family_id, file_name, content_type, file_size, updated_at
 		from school_documents where status = 'published' order by category, title
 	`;
 	const needle = query.trim().toLowerCase();
 	return rows
-		.map((row) => ({
-			id: String(row.id),
-			title: String(row.title),
-			category: String(row.category),
-			audience: String(row.audience),
-			grade: String(row.grade),
-			familyId: row.family_id ? String(row.family_id) : '',
-			fileName: String(row.file_name),
-			contentType: String(row.content_type),
-			size: Number(row.file_size),
-			updatedAt: row.updated_at ? new Date(row.updated_at as string | Date).toISOString() : '',
-		}))
-		.filter((doc) => seesDoc(doc, family, students))
+		.map(guardianDocument)
+		.filter((doc) => inReadingList(fileOf(doc), viewer))
 		.filter((doc) => !needle || `${doc.title} ${doc.category}`.toLowerCase().includes(needle));
 }
 
+/** One published file this person may open (`canSee`: admins may open any). */
 export async function readGuardianDocument(family: FamilyView, id: string) {
-	const docs = await listGuardianDocuments(family);
-	return docs.find((doc) => doc.id === id) || null;
+	await dbReady();
+	if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+	const [row] = await db()`
+		select id, title, category, audience, grade, family_id, file_name, content_type, file_size, updated_at
+		from school_documents where id = ${id} and status = 'published'
+	`;
+	if (!row) return null;
+	const doc = guardianDocument(row);
+	return canSee(fileOf(doc), viewerOf(family, await familyStudents(family.id))) ? doc : null;
 }
 
 export async function readDocumentBytes(family: FamilyView, id: string) {
@@ -162,7 +172,7 @@ export async function saveSchoolDocument(input: {
 	return { ok: true, id };
 }
 
-/** Guardians who can see this document (same rule as `seesDoc`), merged-away households left out. */
+/** Guardians who can see this document (the guardian half of `canSee`), merged-away households left out. Staff are never emailed. */
 export async function documentRecipients(id: string) {
 	await dbReady();
 	return db()`
@@ -180,21 +190,23 @@ export async function documentRecipients(id: string) {
 async function emailDocument(id: string, title: string) {
 	const guardians = await documentRecipients(id);
 	for (const guardian of guardians) {
-		await sendTemplate('document.new', await routeEmail(String(guardian.id), 'announcements', String(guardian.email)), { title, link: `${portalOrigin()}/g/documents` });
+		await sendTemplate('document.new', await routeEmail(String(guardian.id), 'announcements', String(guardian.email)), { title, link: `${portalOrigin()}/documents` });
 	}
 }
 
 export async function listAdminDocuments() {
 	await dbReady();
-	const rows = await db()`select id, title, category, audience, grade, status, file_name, updated_at from school_documents order by updated_at desc`;
+	const rows = await db()`select id, title, category, audience, grade, family_id, status, file_name, content_type, updated_at from school_documents order by updated_at desc`;
 	return rows.map((row) => ({
 		id: String(row.id),
 		title: String(row.title),
 		category: String(row.category),
 		audience: String(row.audience),
 		grade: String(row.grade),
+		familyId: row.family_id ? String(row.family_id) : '',
 		status: String(row.status),
 		fileName: String(row.file_name),
+		contentType: String(row.content_type ?? ''),
 		updatedAt: row.updated_at ? new Date(row.updated_at as string | Date).toISOString() : '',
 	}));
 }

@@ -6,7 +6,7 @@ import { db, listSeries, listTourSlotSummary, TOUR_NOTE, chicagoToday, bookingWi
 import { handleAdmissionsRequest } from '../../src/lib/admissions/http.ts';
 
 const base = process.env.PORTAL_E2E_URL || 'http://127.0.0.1:4323';
-const seed = JSON.parse(readFileSync('/tmp/tca-e2e-seed.json', 'utf8'));
+const seed = JSON.parse(readFileSync(process.env.PERF_SEED || '/tmp/tca-e2e-seed.json', 'utf8'));
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, args: ['--no-sandbox'] });
 const contexts = [];
 const screenshots = process.env.TOUR_SCREENSHOT_DIR;

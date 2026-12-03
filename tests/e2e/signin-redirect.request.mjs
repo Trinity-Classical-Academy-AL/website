@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 const base = process.env.PORTAL_E2E_URL || 'http://127.0.0.1:4323';
 assert.match(base, /^http:\/\/(127\.0\.0\.1|localhost):\d+$/);
-const seed = JSON.parse(readFileSync('/tmp/tca-e2e-seed.json', 'utf8'));
+const seed = JSON.parse(readFileSync(process.env.PERF_SEED || '/tmp/tca-e2e-seed.json', 'utf8'));
 
 function browser(session = '') {
 	const jar = new Map(session ? [['tca_family_session', session]] : []);

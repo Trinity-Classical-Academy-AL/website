@@ -5,9 +5,9 @@ import SheetHeader from '../../ui/SheetHeader.astro';
 import Sheet from '../../ui/Sheet.astro';
 import Icon from '../../ui/Icon.astro';
 
-import type { DocumentsView } from '../../../lib/pages/documents.ts';
+import type { FormsView } from '../../../lib/pages/forms.ts';
 import { FORM_PURPOSES } from '@tca/school';
-interface Props { view: DocumentsView }
+interface Props { view: FormsView }
 const { csrf, error, sheet, editingForm: form, grades, back, waiting } = Astro.props.view;
 // Publishing asks first when it emails families (approved applicants waiting for the application form, or children waiting for an agreement).
 const plural = (n: number) => n === 1 ? '1 family' : `${n} families`;
@@ -20,8 +20,8 @@ const publishEmails = JSON.stringify({
  * questions (add, remove; each keeps its id so earlier answers stay matched)
  * and who it's for.
  */
-const closeUrl = back === 'tracker' && form ? `/admin/forms/${form.id}` : '/admin/documents?tab=forms';
-const openUrl = `/admin/documents?tab=forms&sheet=form${form ? `&form=${form.id}${back ? '&back=tracker' : ''}` : ''}`;
+const closeUrl = back === 'tracker' && form ? `/admin/forms/${form.id}` : '/admin/forms';
+const openUrl = `/admin/forms?sheet=form${form ? `&form=${form.id}${back ? '&back=tracker' : ''}` : ''}`;
 const usDate = (iso: string) => iso ? `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice(0, 4)}` : '';
 const questions = form?.questions.length ? form.questions : [{ id: '', label: '', type: 'short', required: true }];
 const TYPES = [['short', 'Short text'], ['long', 'Long text'], ['yesno', 'Yes / No'], ['choice', 'Multiple choice'], ['date', 'Date'], ['phone', 'Phone'], ['file', 'File upload']];

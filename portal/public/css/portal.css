@@ -1318,6 +1318,28 @@ button.toast-x:hover{background:rgba(255,255,255,.1);color:#fff}
 .doc-preview iframe{display:block;width:100%;height:100%;min-height:560px;border:0}
 .m .doc-preview iframe{min-height:420px}
 .doc-private{display:flex;align-items:center;gap:6px;font-size:13px}
+/* admin documents: one list, a quiet format tag beside the title */
+.doc-tag{display:inline-flex;align-items:center;height:18px;padding:0 6px;margin-left:8px;border-radius:var(--r-xs);background:#f1efe9;border:1px solid var(--line);color:var(--mute);font:600 10px/1 var(--sans);letter-spacing:.06em;text-transform:uppercase;vertical-align:1px}
+.docs-t td.trunc{max-width:420px}
+.docs-t td.trunc strong{overflow:hidden;text-overflow:ellipsis}
+.doc-note{margin-left:var(--s2);font-size:13px}
+/* new document: two choices */
+.doc-pick{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--s3)}
+.root a.doc-pick-card{display:flex;align-items:flex-start;gap:14px;padding:16px;border:1px solid var(--line-strong);border-radius:var(--r-md);background:#fff;color:inherit;text-decoration:none}
+.root a.doc-pick-card:hover{border-color:var(--soft);background:#fcfbf8}
+.root a.doc-pick-card:focus-visible{outline:2px solid var(--forest);outline-offset:2px}
+.doc-pick-ic{display:grid;place-items:center;width:40px;height:40px;flex:none;border-radius:10px;background:#f4f2ec;border:1px solid var(--line);color:var(--soft)}
+.doc-pick-t{display:flex;flex-direction:column;gap:4px;min-width:0}
+.doc-pick-t strong{font-size:15px}
+.doc-pick-t span{font-size:14px;line-height:1.5;color:var(--mute)}
+/* who can see it: the chosen option's helper line, and a grade or family only when that's the choice */
+.doc-vis{display:flex;flex-direction:column;gap:var(--s2)}
+.doc-vis-hints{list-style:none;margin:0;padding:0}
+.doc-vis-hints>li{display:none}
+.doc-vis:has(input[value="families"]:checked) [data-vis="families"],.doc-vis:has(input[value="staff"]:checked) [data-vis="staff"],.doc-vis:has(input[value="everyone"]:checked) [data-vis="everyone"],.doc-vis:has(input[value="grade"]:checked) [data-vis="grade"],.doc-vis:has(input[value="family"]:checked) [data-vis="family"]{display:block}
+.doc-vis-grade,.doc-vis-family{display:none;flex-direction:column;gap:6px}
+.doc-vis:has(input[value="grade"]:checked) .doc-vis-grade,.doc-vis:has(input[value="family"]:checked) .doc-vis-family{display:flex}
+.doc-vis .doc-vis-admins{margin:0}
 /* family forms */
 .form-ic{display:grid;place-items:center;width:40px;height:40px;flex:none;border-radius:10px;background:#f4f2ec;border:1px solid var(--line);color:var(--soft)}
 .form-ic.done{background:var(--forest-tint);border-color:#cfe0cb;color:var(--forest)}
@@ -2834,6 +2856,10 @@ button.tb-d:focus-visible,.tb-step:focus-visible{outline:2px solid var(--forest)
 .sd-work{position:relative}
 .sd-note{margin:0 0 20px;font-size:13px;color:var(--sd-mute)}
 .sd-grid{display:grid;grid-template-columns:minmax(0,700px) minmax(280px,320px);gap:48px;align-items:start}
+.sd-grid.sd-solo{grid-template-columns:minmax(0,700px)}
+.sd-lock{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;max-width:700px;margin:0 0 24px;padding:12px 16px;border:1px solid var(--sd-line);border-radius:var(--sd-r);background:var(--sd-wash);font-size:14px;color:var(--sd-soft)}
+.sd-lock p{flex:1 1 280px;margin:0}
+.sd-lock form{margin:0}
 .sd-hl{background:var(--sd-hl);color:inherit;border-radius:2px;cursor:pointer;transition:background .12s}
 .sd-hl.on{background:var(--sd-hl-on)}
 .sd-hl.done{background:#ecebe6}
@@ -2919,7 +2945,7 @@ button.tb-d:focus-visible,.tb-step:focus-visible{outline:2px solid var(--forest)
   html:has(.sd) .shell-d{display:none!important}
   html:has(.sd) .shell-m{display:block!important}
   html:has(.sd) .shell-m .mapp>:not(.mwrap){display:none!important}
-  html:has(.sd) .ahead,html:has(.sd) .atabs,html:has(.sd) .toast,html:has(.sd) .interaction-toasts,html:has(.sd) .sd-rail,html:has(.sd) .sd-rail-open,html:has(.sd) .sd-float,html:has(.sd) .sd-tools,html:has(.sd) .sd-note{display:none!important}
+  html:has(.sd) .ahead,html:has(.sd) .atabs,html:has(.sd) .toast,html:has(.sd) .interaction-toasts,html:has(.sd) .sd-rail,html:has(.sd) .sd-rail-open,html:has(.sd) .sd-float,html:has(.sd) .sd-tools,html:has(.sd) .sd-note,html:has(.sd) .sd-lock{display:none!important}
   html:has(.sd) .awrap{padding:0!important}
   html:has(.sd) .awrap>*{margin:0!important}
   .sd{max-width:none;color:#000}

@@ -3,7 +3,8 @@
  * and the tools that belong to no area (Messages). Pure, so the layout and the tests share it.
  *
  * The active area is never inferred from a URL prefix alone. Some pages are shared between
- * areas (Documents lives under /staff/documents for both Teacher and Admin; Messages, Settings
+ * areas (a written document's review workspace, /staff/documents/<slug>, and the reader at
+ * /documents belong to Teacher, Admin and Family alike; Messages, Settings
  * and the like belong to every area), so the layout resolves the area from which sections
  * claim the page plus a hint: the area the person was last in (or the area of the link they
  * clicked), kept in the AREA_COOKIE cookie by portal-shell.ts.
@@ -36,14 +37,19 @@ export function navSections({ roles, applying = false, teaching = false }: NavIn
 		{ key: 'family', label: 'Family', items: family },
 		...(staff ? [{ key: 'staff' as const, label: 'Teacher', items: [
 			{ href: '/staff', label: 'Students', icon: 'families' }, { href: '/staff/attendance', label: 'Attendance', icon: 'check' }, { href: '/staff/classes', label: 'Classes', icon: 'document-lines' },
-			{ href: '/staff/report-cards', label: 'Report cards', icon: 'document' }, { href: '/staff/documents', label: 'Documents', icon: 'document' },
+			{ href: '/staff/report-cards', label: 'Report cards', icon: 'document' },
+			// What staff read (/documents, filtered by role), with the review workspace (/staff/documents) under it.
+			{ href: '/documents', label: 'Documents', icon: 'document', match: ['/staff/documents'] },
 		] }] : []),
 		...(has('admin') ? [{ key: 'admin' as const, label: 'Admin', items: [
 			{ href: '/admin', label: 'Overview', icon: 'overview' }, { href: '/admin/families', label: 'Families', icon: 'families' }, { href: '/admin/applications', label: 'Applications', icon: 'application' },
 			{ href: '/admin/reenrollment', label: 'Re-enrollment', icon: 'student' }, { href: '/admin/classes', label: 'Classes', icon: 'document-lines' }, { href: '/admin/calendar', label: 'Calendar', icon: 'calendar' },
 			{ href: '/admin/announcements', label: 'Announcements', icon: 'announcement' }, { href: '/admin/website', label: 'Website', icon: 'globe' },
-			// Handbooks & policies (/staff/documents, shared with Teacher) with the Files and Forms tabs beside it.
-			{ href: '/staff/documents', label: 'Documents', icon: 'document', match: ['/admin/documents', '/admin/forms'] }, { href: '/admin/classreach', label: 'ClassReach', icon: 'families' },
+			// One list of written and uploaded documents. A written one's review workspace (/staff/documents/<slug>)
+			// and the reader (/documents) are shared with Teacher and Family; from here they stay in Admin.
+			{ href: '/admin/documents', label: 'Documents', icon: 'document', match: ['/staff/documents', '/documents'] },
+			// Forms families fill out (their "To do"), each with a tracker at /admin/forms/<id>.
+			{ href: '/admin/forms', label: 'Forms', icon: 'edit' }, { href: '/admin/classreach', label: 'ClassReach', icon: 'families' },
 			...(has('super_admin') ? [{ href: '/admin/hiring', label: 'Hiring', icon: 'student' }, { href: '/admin/people', label: 'People', icon: 'lock' }] : []),
 		] }] : []),
 		// Finance: its own role, like Developer. Admin alone doesn't see it.
@@ -114,4 +120,13 @@ export function resolveArea(sections: NavSection[], path: string, hint?: string 
 	if (!scored.length) return fallback();
 	if (hinted && scored.some((entry) => entry.key === hinted)) return hinted;
 	return scored.reduce((best, entry) => (entry.score > best.score ? entry : best)).key;
+}
+
+/**
+ * Where Documents leads from a written document's review workspace (/staff/documents…): Admin's one
+ * list when the person is in Admin, else Teacher's review list. Same resolution as the layout, so a
+ * bookmark or back link never moves someone out of the area they're in.
+ */
+export function documentsHome(roles: readonly string[], hint?: string | null): '/admin/documents' | '/staff/documents' {
+	return resolveArea(navSections({ roles }), '/staff/documents', hint) === 'admin' ? '/admin/documents' : '/staff/documents';
 }

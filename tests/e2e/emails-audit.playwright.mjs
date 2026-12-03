@@ -89,6 +89,12 @@ try {
 		assert.equal(await page.locator('[aria-label="Emails"]:visible').getByRole('tab', { name: 'Audit log' }).getAttribute('aria-current'), 'page');
 		await page.locator('.al-stats:visible').waitFor();
 		await page.locator('.al-top:visible', { hasText: 'Most sent emails' }).waitFor();
+		// CI's database also holds every email the unit tests and earlier flows logged (each admin gets
+		// staff alerts), which can push the 3-day-old legacy row past the first page: list them all.
+		if (await page.locator('a.btn:visible', { hasText: /^Load \d+ more$/ }).count()) {
+			await page.goto(`${base}/developer/emails/log?limit=2000`, { waitUntil: 'networkidle' });
+			await page.locator('.al-stats:visible').waitFor();
+		}
 		assert.deepEqual(await subjects(page), ['Your Trinity tour time', 'New inquiry', 'Rejected tour', 'Missing work', 'Legacy alert'], 'newest first, legacy rows included');
 		// Labels: catalog names, staff alerts, and legacy rows without a key.
 		const emailCell = (subject) => rows(page).filter({ hasText: `${subject} ${mark}` }).locator('td.al-email');

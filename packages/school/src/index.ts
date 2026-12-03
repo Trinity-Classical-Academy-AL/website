@@ -184,6 +184,7 @@ export { EMAILS, EMAIL_STAGES, OFF_BY_DEFAULT, emailEnabled, emailOverrides, ema
 export { isRichText, plainToRichText, richTextToPlain, sanitizeRichText } from './rich-text.ts';
 export * from './classroom.ts';
 export * from './class-years.ts';
+export * from './class-plans.ts';
 export * from './conversations.ts';
 export * from './finance/index.ts';
 export * from './classreach-match.ts';

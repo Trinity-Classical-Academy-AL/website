@@ -2,7 +2,8 @@
 
 One `classes` table serves multi-age cohorts and traditional classes (grade homerooms,
 subject sections), side by side or changing from year to year. Code: `packages/school/src/class-years.ts`
-(lifecycle, placement), `classroom.ts` (classes, rosters, courses), schema in `classes-schema.ts`.
+(lifecycle, placement), `class-plans.ts` (rollover, suggestions, groupings, roster history),
+`classroom.ts` (classes, rosters, courses), schema in `classes-schema.ts`.
 Admin page: `/admin/classes?year=…&group=…&view=board|list`.
 
 ## Model
@@ -16,10 +17,9 @@ Admin page: `/admin/classes?year=…&group=…&view=board|list`.
   cards, homeroom teacher, overview, staff roster) keeps reading `kind`. It can change only while the
   year has no attendance, and only that year's classes change.
 - **Class fields**: `capacity` (soft, null = no limit; over shows `12/10`, never blocks), `position`,
-  `description`, `carried_from` (lineage for the PR 2 rollover).
+  `description`, `carried_from` (the class it was copied from last year).
 - **User copy** never says "Homeroom" or "Section": a class is labeled by its grouping's name.
-  The migration names the first grouping "Homeroom"; rename it (e.g. "Humanities") in the database
-  until grouping management lands in PR 2.
+  The migration names the first grouping "Homeroom"; rename it (e.g. "Humanities") under **Groupings**.
 
 ## Year lifecycle
 
@@ -51,8 +51,53 @@ by it. Every run: homerooms without a grouping join their year's attendance grou
 their class's year and grouping, except a child found in two classes of one grouping (older data),
 whose rows keep a null grouping and are flagged on the Classes page until placed once.
 
-## Not yet (PR 2)
+## Starting a year
 
-Carry-forward rollover and suggestions, grouping management, `deleteClass` guard (until then the
-delete confirmation says it deletes courses, assignments and scores), the remaining non-admin gate
-sweep, and a roster history view.
+- **Start planning YYYY–YY** (an empty Planning year whose year before has classes) copies each of
+  last year's classes: name, description, grade, grouping, capacity, position, teacher, and subjects
+  with their weights, each with `carried_from` set; and the year's attendance grouping. Students are
+  never copied. Idempotent through the unique `(school_year, carried_from)` index: running it again
+  copies only classes not carried yet (the header then offers "Copy N classes from …"). Only into a
+  Planning year (`startPlanning`).
+- **Create one class per grade** is offered only when the year before has no classes: one class per
+  grade among the year's enrolled and pending students, in the attendance grouping, with the usual
+  subjects, then each student placed in their grade's class (`createGradeClasses`). Opt-in; nothing
+  is created until it's clicked. It replaces the old automatic "Set up classes".
+
+## Suggestions (Planning only, never binding)
+
+- Each unplaced card shows **last year: <class>** (their class of the same grouping last year).
+- **Place N in last year's class** places returning students in the class carried from last year's
+  (matched by `carried_from`). **Place N by grade** places students in the class for their grade,
+  using only classes with a grade (mixed classes never), and skipping a grade with two classes.
+- Both only add: a student already placed in the grouping is never moved or removed. Both go through
+  `placeIn`, and refuse once the year is Official.
+
+## Groupings
+
+**Groupings** on the Classes page: add, rename (unique, ignoring case), reorder (the Board's order),
+and delete only while no class in any year uses it and no year takes attendance by it. There is no
+archived flag: the grouping picker (Board and List) lists only groupings with classes in the selected
+year (plus the attendance grouping), so a retired grouping drops out of new years and stays in old
+ones; the class sheet's dropdown lists all. The picker is hidden while only one is in use.
+
+## Deleting a class
+
+`deleteClass` refuses, with the reason, when the class's subjects have assignments or scores (deleting
+would erase them), or when the year is Official and the class still has students (move them first;
+each move is logged). Otherwise the class and its subjects are deleted; attendance is kept.
+
+## Roster history
+
+An Official year shows **Roster history** (and the class sheet a per-class list): who moved, from
+which class to which, the effective date, who made the change, when, and why, read from
+`class_roster_events`. Events keep the class names at the time (`from_name`, `to_name`), so a later
+rename or delete doesn't blank the history.
+
+## Who sees what
+
+Teachers, families and students never see a Planning year's classes. Gated with
+`school_year_visible()`: `teachingFor` (staff classes, attendance, report cards, attendance export,
+class messages), `canTeach` (gradebook and course pages, even by URL), `canSeeChild`, `childTeachers`,
+`homeroomTeacher` (absence reports), `staffRoster`, `weekAgenda`, `childGrades`, message threads and
+unread counts, teacher grade groups and reachable families. Admin pages see every year.

@@ -133,10 +133,10 @@ try {
 		assert.equal(await sheet.locator('input[name="description"]').inputValue(), 'Budding readers');
 		assert.equal(await sheet.locator('select[name="grouping"]').inputValue(), String(grouping.id));
 		await shot(page, 'list-sheet-desktop');
-		// Deleting warns that grades go too.
+		// Deleting says what can't be deleted (the guard itself is in classes-rollover).
 		await sheet.getByRole('button', { name: 'Delete' }).click();
 		const ask = page.locator('.confirm-ov').filter({ visible: true });
-		assert.match(await ask.innerText(), /assignments, and every score and grade/);
+		assert.match(await ask.innerText(), /assignments or grades can’t be deleted/);
 		await ask.getByRole('button', { name: 'Cancel' }).click();
 
 		// ---- Make official: warnings, no block, no email.

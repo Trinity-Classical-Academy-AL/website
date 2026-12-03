@@ -229,8 +229,10 @@ export async function placeIn(sql: Sql, childId: string, classId: string | null,
 	// A move is one event; leaving two classes at once (older doubled data) logs each.
 	const froms: (string | null)[] = leaving.length ? leaving : [null];
 	for (const [index, from] of froms.entries()) {
-		await sql`insert into class_roster_events (child_id, school_year, from_class_id, to_class_id, effective_on, reason, actor_email)
-			values (${childId}, ${year}, ${from}, ${index === 0 && !already ? classId : null}, ${effectiveOn}::date, ${reason}, ${actor})`;
+		const toId = index === 0 && !already ? classId : null;
+		await sql`insert into class_roster_events (child_id, school_year, from_class_id, to_class_id, effective_on, reason, actor_email, from_name, to_name)
+			values (${childId}, ${year}, ${from}, ${toId}, ${effectiveOn}::date, ${reason}, ${actor},
+				coalesce((select name from classes where id = ${from}), ''), coalesce((select name from classes where id = ${toId}), ''))`;
 	}
 	return { ok: true, logged: true };
 }
@@ -269,7 +271,7 @@ export async function placementBoard(year: string, groupingId: string): Promise<
 	};
 }
 
-/** The roster log for a year, newest first (for tests and a later history view). */
+/** The roster log for a year, newest first (raw ids; the history view reads rosterHistory in class-plans.ts). */
 export async function rosterEvents(year: string): Promise<{ childId: string; fromClassId: string | null; toClassId: string | null; effectiveOn: string; reason: string; actor: string }[]> {
 	await dbReady();
 	const rows = await db()`select child_id, from_class_id, to_class_id, effective_on::text, reason, actor_email from class_roster_events where school_year = ${year} order by created_at desc, id`;

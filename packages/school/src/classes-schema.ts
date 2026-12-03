@@ -54,6 +54,11 @@ create table if not exists class_roster_events (
   created_at timestamptz not null default now()
 );
 create index if not exists class_roster_events_year on class_roster_events (school_year, child_id, created_at);
+-- The class names at the time, so the history still reads after a class is renamed away or deleted.
+alter table class_roster_events add column if not exists from_name text not null default '';
+alter table class_roster_events add column if not exists to_name text not null default '';
+update class_roster_events ev set from_name = c.name from classes c where c.id = ev.from_class_id and ev.from_name = '';
+update class_roster_events ev set to_name = c.name from classes c where c.id = ev.to_class_id and ev.to_name = '';
 
 -- Is this year's classes visible to teachers and families? Official, or (with no row) already begun.
 create or replace function school_year_visible(yr text) returns boolean language sql stable as $$

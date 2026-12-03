@@ -1,10 +1,11 @@
 import { defineMiddleware } from 'astro:middleware';
-import { getFamily, publicDocExists, publicFileExists, readFamilySession, sessionAccess, withDatabaseTiming } from '@tca/school';
+import { getFamily, publicDocExists, publicFileExists, publicPastDocExists, readFamilySession, sessionAccess, withDatabaseTiming } from '@tca/school';
 import { originOk, rememberNext, landingAfterAuth, signInRedirect, studentPathAllowed, wantsTour } from './lib/security.ts';
 
 /**
- * Public documents open without sign-in: a written one's reader (/documents/<slug>) and an uploaded
- * file (/documents/file/<id>), GET only, and only while that document is published and Public.
+ * Public documents open without sign-in: a written one's reader (/documents/<slug>), its previous
+ * years (/documents/<slug>/v/<number>, a version once published) and an uploaded file
+ * (/documents/file/<id>), GET only, and only while that document is published and Public.
  * Anything else at those paths (Families and staff, Staff only, a draft, or no such document) goes
  * to sign-in exactly as before, so a signed-out visitor learns nothing about it.
  */
@@ -13,6 +14,8 @@ async function publicDocumentPath(path: string): Promise<boolean> {
 	if (file) return publicFileExists(decodeURIComponent(file[1]));
 	const page = /^\/documents\/([^/]+)$/.exec(path);
 	if (page && page[1] !== 'file') return publicDocExists(decodeURIComponent(page[1]));
+	const past = /^\/documents\/([^/]+)\/v\/(\d{1,6})$/.exec(path);
+	if (past && past[1] !== 'file') return publicPastDocExists(decodeURIComponent(past[1]), Number(past[2]));
 	return false;
 }
 
@@ -34,6 +37,9 @@ export const onRequest = defineMiddleware((context, next) => withDatabaseTiming(
 const handleRequest = defineMiddleware(async (context, next) => {
 	// These machine endpoints authenticate their own signatures/tokens before any DB access.
 	if (['/api/ingest/formaloo', '/api/ingest/netlify-forms', '/api/ingest/digest-preview'].includes(context.url.pathname)) return next();
+	// The Student Handbook's short address (also trinityclassical.academy/handbook, in netlify.toml).
+	// 302 so it can move; the reader decides who may read it.
+	if (context.url.pathname.replace(/\/$/, '') === '/handbook' && context.request.method === 'GET') return context.redirect('/documents/student-handbook', 302);
 	if (context.request.method === 'POST' && !originOk(context.request)) {
 		return new Response('Cross-site request blocked.', { status: 403 });
 	}

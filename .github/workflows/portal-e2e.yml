@@ -70,6 +70,7 @@ jobs:
           node tests/e2e/classes-rollover.playwright.mjs
           node tests/e2e/documents-ia.playwright.mjs
           node tests/e2e/documents-visibility.playwright.mjs
+          node tests/e2e/documents-previous-years.playwright.mjs
           DEV_LOCAL=1 node tests/e2e/incoming.playwright.mjs
           node tests/e2e/verified-email.playwright.mjs
           node tests/e2e/emails-audit.playwright.mjs

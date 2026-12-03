@@ -32,6 +32,7 @@ const editor = (section: DocSection | null) => review && edit ? { section, versi
 	<header class="sd-top">
 		<h1 class="sd-title">{title}</h1>
 		{meta.length > 0 && <p class="sd-meta">{meta.join(' · ')}</p>}
+		<slot />
 	</header>
 	{sections.length > 1 && <nav class="sd-toc" aria-label="Contents">
 		<h2 class="sd-k">Contents</h2>

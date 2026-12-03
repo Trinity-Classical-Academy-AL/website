@@ -173,6 +173,84 @@ export async function publicDocExists(slug: string): Promise<boolean> {
 	return Boolean(row);
 }
 
+// ---- Previous years ----
+//
+// Every publish archives the version it replaces, so a document's history is its archived
+// versions that were once published (published_at set). Readers see the last one published per
+// label ("2025–26 School Year"), newest first, read-only at /documents/<slug>/v/<number>, to the
+// same audience as the document today. Drafts never show; nothing here reads comments.
+
+const labelKey = (item: Pick<DocVersion, 'label' | 'number'>) => item.label.trim().toLowerCase() || `#${item.number}`;
+const wasPublished = (item: Pick<DocVersion, 'status' | 'publishedAt'>) => item.status === 'archived' && Boolean(item.publishedAt);
+
+/**
+ * "Previous years": the last published version per label, newest first, leaving out the current
+ * one's label (its latest is the current version). An unlabeled version stands on its own.
+ */
+export function previousYears(versions: DocVersion[], current: Pick<DocVersion, 'id' | 'label' | 'number'> | null): DocVersion[] {
+	const seen = new Set(current ? [labelKey(current)] : []);
+	const past = versions.filter((item) => wasPublished(item) && item.id !== current?.id)
+		.sort((a, b) => b.publishedAt.localeCompare(a.publishedAt) || b.number - a.number);
+	return past.filter((item) => {
+		const key = labelKey(item);
+		if (seen.has(key)) return false;
+		seen.add(key);
+		return true;
+	});
+}
+
+/** "2025–26" from "2025–26 School Year"; otherwise the label itself. */
+export function versionYear(label: string): string {
+	const match = /\b(\d{4}\s*[–-]\s*\d{2}(?:\d{2})?)\b/.exec(label);
+	return match ? match[1].replace(/\s*[–-]\s*/, '–') : label.trim();
+}
+
+/** The banner on a previous version: "This is the 2025–26 handbook." (a handbook), "This is the 2025–26 Visitor Policy." */
+export function pastVersionNote(title: string, item: Pick<DocVersion, 'label' | 'number'>): string {
+	const name = /handbook/i.test(title) ? 'handbook' : title.trim();
+	const year = versionYear(item.label);
+	return year ? `This is the ${year} ${name}.` : `This is version ${item.number} of the ${name}.`;
+}
+
+/** A document's previous years for its reader (see previousYears). Empty without a published version. */
+export async function docPreviousYears(documentId: string): Promise<DocVersion[]> {
+	await dbReady();
+	if (!UUID.test(documentId)) return [];
+	const rows = await db()`select * from document_versions where document_id = ${documentId} and status in ('published', 'archived') and published_at is not null`;
+	const all = rows.map(version);
+	const current = all.find((item) => item.status === 'published');
+	return current ? previousYears(all, current) : [];
+}
+
+/**
+ * A previous version as readers see it (/documents/<slug>/v/<number>): an archived version that was
+ * once published, while the document still has a published version to point back to. Never a
+ * draft; never comments (same columns as publishedDoc).
+ */
+export async function pastDoc(slug: string, number: number): Promise<{ doc: SchoolDoc; version: DocVersion; current: DocVersion; sections: DocSection[] } | null> {
+	if (!Number.isInteger(number) || number < 1) return null;
+	const found = await docBySlug(slug);
+	if (!found) return null;
+	const rows = await db()`select * from document_versions where document_id = ${found.id}
+		and ((status = 'archived' and published_at is not null and version_number = ${number}) or status = 'published')`;
+	const current = rows.map(version).find((item) => item.status === 'published');
+	const past = rows.map(version).find((item) => wasPublished(item) && item.number === number);
+	if (!current || !past) return null;
+	const sections = await db()`select id, version_id, slug, title, sort_order, body_markdown, updated_at from document_sections where version_id = ${past.id} order by sort_order, title`;
+	return { doc: found, version: past, current, sections: sections.map((item) => ({ ...section(item), openComments: 0, updatedBy: '' })) };
+}
+
+/** Is this a previous version of a published Public document? (Signed-out readers only.) */
+export async function publicPastDocExists(slug: string, number: number): Promise<boolean> {
+	await dbReady();
+	if (!Number.isInteger(number) || number < 1) return false;
+	const [row] = await db()`select 1 from documents d
+		join document_versions e on e.document_id = d.id and e.status = 'published'
+		join document_versions p on p.document_id = d.id and p.status = 'archived' and p.published_at is not null and p.version_number = ${number}
+		where d.slug = ${String(slug ?? '').slice(0, 80)} and d.audience = 'public'`;
+	return Boolean(row);
+}
+
 /** The published section with this slug, to compare a draft section against. */
 export async function publishedDocSection(documentId: string, slug: string): Promise<DocSection | null> {
 	await dbReady();

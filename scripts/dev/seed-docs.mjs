@@ -7,7 +7,8 @@ import { fixtureId } from './seed-rich.mjs';
 
 /**
  * Local school-document fixtures (numbered versions, no school-year coupling):
- * - Family Handbook: v1 archived, v2 published with the optional label "2026–27 School Year",
+ * - Family Handbook: v1 archived ("2025–26 School Year", its reader's Previous years), v2 published
+ *   with the optional label "2026–27 School Year",
  *   v3 draft (no label) with edits and anchored comment threads
  * - Field Trip Policy & Guidelines: v1 published, a small v2 draft
  * - Staff Procedures: staff-only, v1 published
@@ -138,7 +139,7 @@ export async function seedSchoolDocs(sql) {
 
   // 1. Family Handbook
   const handbook = await make('family-handbook', 'Family Handbook', 'Policies and expectations for Trinity families.', 'families');
-  const hb1 = await version(handbook, 'handbook-v1', 1, 'archived');
+  const hb1 = await version(handbook, 'handbook-v1', 1, 'archived', null, '2025–26 School Year');
   const hb2 = await version(handbook, 'handbook-v2', 2, 'published', hb1, '2026–27 School Year');
   const hb3 = await version(handbook, 'handbook-v3', 3, 'draft', hb2);
   await sections(hb1, 'handbook-v1', HANDBOOK.slice(0, 5));

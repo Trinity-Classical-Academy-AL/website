@@ -1,19 +1,17 @@
 ---
-import PageHeader from '../../components/ui/PageHeader.astro';
-import PortalLayout from '../../layouts/PortalLayout.astro';
-import SignLayout from '../../layouts/SignLayout.astro';
-import DocText from '../../components/pages/docs/DocText.astro';
-import { formatChicago, publishedDoc } from '@tca/school';
+import DocReader from '../../components/pages/docs/DocReader.astro';
+import { docPreviousYears, publishedDoc } from '@tca/school';
 import { canSee, isPublic } from '@tca/school/document-access';
 import { AREA_COOKIE, navSections, resolveArea } from '../../lib/nav.ts';
 import { signInRedirect } from '../../lib/security.ts';
 
 /**
- * A published document as readers see it: one continuous numbered text with contents,
- * ready to print or save as PDF. Who may read it is the shared rule (canSee): Public for anyone,
- * Families and staff for guardians, staff and students; Staff only for staff; admins everything.
- * Signed out, a Public document reads in a plain public page (no portal sidebar, no staff links);
- * anything else goes to sign-in without saying whether it exists. Never drafts, never comments.
+ * A published document as readers see it (DocReader): always the current published version.
+ * Who may read it is the shared rule (canSee): Public for anyone, Families and staff for guardians,
+ * staff and students; Staff only for staff; admins everything. Signed out, a Public document reads
+ * in a plain public page; anything else goes to sign-in without saying whether it exists. Earlier
+ * published versions are listed under "Previous years" (/documents/<slug>/v/<number>), read by the
+ * same people. Never drafts, never comments.
  */
 export const prerender = false;
 const family = Astro.locals.family;
@@ -25,54 +23,8 @@ const roles = (family ? Astro.locals.roles ?? family.roles : []) as string[];
 const staff = roles.includes('staff') || roles.includes('admin');
 if (!found || !canSee({ kind: 'page', audience: found.doc.audience }, family ? { id: family.id, roles } : null)) return new Response(null, { status: 404 });
 const { doc, version, sections } = found;
+const previous = await docPreviousYears(doc.id);
 // Back to Documents in the area they're reading from: Admin's list in Admin, the reading list elsewhere.
 const back = family && resolveArea(navSections({ roles }), '/documents', Astro.cookies.get(AREA_COOKIE)?.value) === 'admin' ? '/admin/documents' : '/documents';
-const meta = [version.label, `Version ${version.number}`, `Published ${formatChicago(version.publishedAt, false)}`].filter(Boolean);
 ---
-{!family ? (
-<SignLayout title={`${doc.title} — Trinity Classical Academy`}>
-	<div class="pub-doc">
-		<header class="pub-doc-top">
-			<a class="pub-doc-brand" href="https://trinityclassical.academy"><img src="/assets/img/emblem-green.svg" alt="" width="28" height="28" /><span>Trinity Classical Academy</span></a>
-			<span class="grow"></span>
-			<button type="button" class="btn btn-s btn-sm" onclick="window.print()">Print or save PDF</button>
-			<a class="btn btn-g btn-sm" href={`/?next=${encodeURIComponent(`/documents/${doc.slug}`)}`}>Sign in</a>
-		</header>
-		<main class="sd-read sd-scope pub-doc-main">
-			<h1 class="pub-doc-h">{doc.title}</h1>
-			<DocText title={doc.title} meta={meta} sections={sections} />
-		</main>
-	</div>
-</SignLayout>
-) : (
-<PortalLayout title={`${doc.title} — TCA Portal`} current="/documents" roles={family.roles} name={family.name} email={family.email}>
-	<PageHeader>
-		<div><a class="back" href={back}>Documents</a><h1>{doc.title}</h1></div>
-		<Fragment slot="actions">
-			{staff && <a class="btn btn-s btn-sm" href={`/staff/documents/${doc.slug}`}>Review</a>}
-			<button type="button" class="btn btn-s btn-sm" onclick="window.print()">Print or save PDF</button>
-		</Fragment>
-	</PageHeader>
-	<div class="sd-read sd-scope">
-		<DocText title={doc.title} meta={meta} sections={sections} />
-	</div>
-</PortalLayout>
-)}
-<script>
-	// Contents links scroll within the copy they're in (the phone copy's ids are renamed).
-	function bindJumps() {
-		for (const root of document.querySelectorAll<HTMLElement>('.sd-read')) {
-			if (root.dataset.sdBound) continue;
-			root.dataset.sdBound = 'true';
-			root.addEventListener('click', (event) => {
-				const link = (event.target as HTMLElement).closest<HTMLAnchorElement>('[data-sd-jump]');
-				const target = link && root.querySelector<HTMLElement>(`[data-sd-anchor="${CSS.escape(link.dataset.sdJump ?? '')}"]`);
-				if (!link || !target) return;
-				event.preventDefault();
-				target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-			});
-		}
-	}
-	bindJumps();
-	document.addEventListener('astro:page-load', bindJumps);
-</script>
+<DocReader doc={doc} version={version} sections={sections} family={family} staff={staff} back={back} previous={previous} />

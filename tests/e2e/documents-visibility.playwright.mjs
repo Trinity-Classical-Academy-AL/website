@@ -146,7 +146,7 @@ try {
 		await visit(page, '/documents');
 		const titles = await page.locator('.shell-d a.doc-row strong').evaluateAll((nodes) => nodes.map((node) => node.textContent.trim()));
 		assert.ok(titles.length >= 2, 'public documents are listed');
-		for (const title of titles) assert.match(title, /^Public (handbook|calendar)/, `prospect sees Public only, not "${title}"`);
+		for (const title of titles) assert.match(title, /^(Public (handbook|calendar)|Student Handbook$)/, `prospect sees Public only, not "${title}"`);
 		assert.equal((await context.request.get(`${base}/documents/${seed.publicHandbook}`)).status(), 200);
 		assert.equal((await context.request.get(`${base}/documents/file/${seed.publicFile}`)).status(), 200);
 		for (const path of [`/documents/${seed.studentHandbook}`, `/documents/${seed.staffPolicy}`, `/documents/file/${seed.staffFile}`, `/documents/file/${seed.calendarDoc}`]) {

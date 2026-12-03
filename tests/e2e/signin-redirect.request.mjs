@@ -24,7 +24,7 @@ const pathOf = (location) => { const url = new URL(location, base); return url.p
 
 test('signed-out pages go to sign-in with the exact pathname + search; API routes answer 401', async () => {
 	const visit = browser();
-	for (const page of ['/admin/applications?id=4f0c2a1e-1111-4222-8333-444455556666&tab=notes', '/staff/attendance?date=2026-12-01', '/g/forms/abc?step=2', '/handbook?section=a%2Fb', '/events', '/admin']) {
+	for (const page of ['/admin/applications?id=4f0c2a1e-1111-4222-8333-444455556666&tab=notes', '/staff/attendance?date=2026-12-01', '/g/forms/abc?step=2', '/library?section=a%2Fb', '/events', '/admin']) {
 		const result = await visit(page);
 		assert.equal(result.status, 302, page);
 		assert.equal(new URL(result.location, base).pathname, '/', page);

@@ -465,3 +465,4 @@ import './autosave';
 import './required';
 import './pagination';
 import './selection';
+import './doc-mail';

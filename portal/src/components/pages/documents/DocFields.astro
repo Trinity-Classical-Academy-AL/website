@@ -4,7 +4,8 @@ import type { DocumentsView } from '../../../lib/pages/documents.ts';
 
 /**
  * The fields every new document shares, written or uploaded: Title, Category and Who can see it
- * (with "Admins always see everything"). Uploads add a grade or family for those choices.
+ * (Public, Families and staff, Staff only; uploads also One grade and One family, with a grade or
+ * family picker), with "Admins always see everything".
  */
 interface Props {
 	view: DocumentsView;
@@ -15,7 +16,8 @@ const { view, kind, value = {} } = Astro.props;
 const { fileCategories, pageCategory, visibility, grades, families, fields } = view;
 const id = (name: string) => `${kind}-${name}`;
 const options = visibility[kind];
-const checked = options.some((option) => option.value === value.audience) ? value.audience : options[0].value;
+// New documents start at Families and staff, never Public: going public is always a choice.
+const checked = options.some((option) => option.value === value.audience) ? value.audience : kind === 'page' ? 'families' : 'everyone';
 const categoryNow = fileCategories.find((item) => item.value === value.category || item.label === value.category)?.value ?? 'Letters';
 ---
 <Field label="Title" labelFor={id('title')} error={fields?.title} input={{ id: id('title'), name: 'title', class: 'inp', value: value.title ?? '', required: true, maxlength: 160, placeholder: kind === 'page' ? 'Family Handbook' : 'Spring calendar' }} />

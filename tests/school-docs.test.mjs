@@ -94,7 +94,8 @@ dbtest('every document has the same lifecycle: draft, publish, new draft cloned 
 	await assert.rejects(sql`insert into document_versions (id, document_id, status) values (gen_random_uuid(), ${handbook.id}, 'published')`, 'one published version per document');
 	assert.deepEqual((await listPublishedDocs(['families'])).map((doc) => doc.slug), ['family-handbook', 'field-trip-policy'], 'families never list staff documents');
 	assert.deepEqual((await listPublishedDocs(['families', 'staff'])).map((doc) => doc.slug).sort(), ['family-handbook', 'field-trip-policy', 'staff-procedures']);
-	const [mail] = await sql`select count(*)::int as n from email_log where at > now() - interval '5 minutes' and template ilike '%document%'`;
+	const [mail] = await sql`select count(*)::int as n from email_log where at > now() - interval '5 minutes' and template ilike '%document%'
+		and subject in ('New document: Family Handbook', 'New document: Field Trip Policy', 'New document: Staff Procedures')`;
 	assert.equal(mail.n, 0, 'publishing emails no one');
 });
 
@@ -260,14 +261,14 @@ test('only admins change documents; staff comment; families read published famil
 	assert.match(middleware, /path === '\/staff' \|\| path\.startsWith\('\/staff\/'\)\) && !context\.locals\.roles\.includes\('staff'\) && !context\.locals\.roles\.includes\('admin'\)/, '/staff/documents is staff and admins only');
 	const reader = read('portal/src/pages/documents/[slug].astro');
 	assert.match(reader, /publishedDoc\(/);
-	assert.match(reader, /!canSee\(\{ kind: 'page', audience: found\.doc\.audience \}, \{ id: family\.id, roles \}\)\) return new Response\(null, \{ status: 404 \}\)/, 'the shared rule hides staff documents from families and family documents from prospects');
+	assert.match(reader, /!canSee\(\{ kind: 'page', audience: found\.doc\.audience \}, family \? \{ id: family\.id, roles \} : null\)\) return new Response\(null, \{ status: 404 \}\)/, 'the shared rule hides staff documents from families and family documents from prospects (signed out: Public only)');
 	assert.doesNotMatch(reader, /docThreads|docVersions|CommentRail/, 'readers never load drafts or comments');
 	// The reading list loads both audiences and keeps only what the shared rule allows.
 	const list2 = read('portal/src/lib/pages/reading-list.ts');
-	assert.match(list2, /listPublishedDocs\(\['families', 'staff'\]\)/);
+	assert.match(list2, /listPublishedDocs\(\['public', 'families', 'staff'\]\)/);
 	assert.match(list2, /inReadingList\(\{ kind: 'page', audience: doc\.audience \}, viewer\)/);
 	// Admin › Documents creates written documents too, admins only (the /admin middleware gate).
 	assert.match(read('portal/src/lib/pages/documents.ts'), /'new-document': async \(form\) => \{\n\t\t\tconst outcome = await createDoc\(/);
 	assert.match(middleware, /if \(path\.startsWith\('\/admin'\) && !adminSession\) return context\.redirect\('\/no-access'\)/);
-	assert.doesNotMatch(read('packages/school/src/school-docs.ts'), /sendEmail|sendTemplate|notifyStaff/, 'nothing in documents sends email');
+	assert.doesNotMatch(read('packages/school/src/school-docs.ts'), /sendEmail|sendTemplate|notifyStaff|notifyDocument/, 'nothing in school-docs sends email (only the opt-in at publish, in the page)');
 });

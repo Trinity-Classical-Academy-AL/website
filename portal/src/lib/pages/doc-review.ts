@@ -4,7 +4,9 @@ import { csrfToken } from '../security.ts';
 import {
 	addDocComment, currentGuardian, deleteDocDraft, deleteDocSection, docBySlug, docChanges, docVersions, docSections, docThreads, versionName,
 	commentLock, moveDocSection, publishDocVersion, setDocVersionLabel, publishedDocSection, saveDocSection, setDocThreadStatus, startDocDraft, type DocChange,
+	documentRecipientCounts, notifyDocument, portalOrigin, setDocAudience, VISIBILITY_OPTIONS,
 } from '@tca/school';
+import { emailedParam, emailedToast } from './documents.ts';
 
 /**
  * The review workspace for one document (/staff/documents/<slug>): staff and admins
@@ -14,7 +16,9 @@ import {
  *   &filter=open|resolved|all  which threads the rail shows (and highlights)
  *   &edit=<sectionId>|new      the section being edited (admins, drafts only)
  *   &label=1                   edit the version's optional label (admins)
- *   &confirm=publish|delete-draft|delete-section
+ *   &confirm=publish|delete-draft|delete-section|visibility
+ * Publishing emails no one unless the admin ticks "Email families that it's available" (or "Email
+ * staff") in the publish confirm, right then; changing who can see it never emails.
  * Every change below is checked on the server; staff get 403 for admin actions. Comments
  * (new, reply, resolve, reopen) work on the draft only; published and archived versions are
  * a clean read-only view with no comments loaded.
@@ -55,7 +59,18 @@ export async function loadDocReview(Astro: AstroGlobal, family: NonNullable<Astr
 			if (!admin) return needAdmin();
 			const id = own(form);
 			const outcome = await publishDocVersion(id, email);
-			return outcome.ok ? { redirect: `${at(id)}&published=1` } : { error: outcome.error };
+			if (!outcome.ok) return { error: outcome.error };
+			// Only when ticked in this confirm, and only after the publish went through.
+			const emailed = form.get('email') === 'on'
+				? await notifyDocument({ kind: 'page', audience: doc.audience, title: doc.title, link: `${portalOrigin()}/documents/${doc.slug}` })
+				: null;
+			return { redirect: `${at(id)}&published=1${emailed ? `&emailed=${emailedParam(emailed)}` : ''}` };
+		},
+		visibility: async (form) => {
+			if (!admin) return needAdmin();
+			const outcome = await setDocAudience(doc.id, String(form.get('audience') ?? ''));
+			const versionId = own(form);
+			return outcome.ok ? { redirect: `${versionId ? `${at(versionId)}&` : `${root}?`}visible=1` } : { error: outcome.error };
 		},
 		'delete-draft': async (form) => {
 			if (!admin) return needAdmin();
@@ -137,13 +152,18 @@ export async function loadDocReview(Astro: AstroGlobal, family: NonNullable<Astr
 		deleteHref: editingSection ? href({ edit: editingSection.id, confirm: 'delete-section' }) : '',
 	} : null;
 	const toast = toastFrom(Astro.url, {
-		started: 'New draft started.', labeled: 'Label saved.', published: 'Published. Readers now see this version.', discarded: 'Draft deleted.',
+		started: 'New draft started.', labeled: 'Label saved.', visible: 'Saved. No one is emailed.',
+		published: (_value, url) => `Published. Readers now see this version.${url.searchParams.has('emailed') ? emailedToast(url.searchParams.get('emailed')) : ''}`, discarded: 'Draft deleted.',
 		saved: 'Section saved.', moved: 'Order saved.', removed: 'Section deleted.', commented: 'Comment added.', resolved: 'Comment resolved.', reopened: 'Comment reopened.',
 	});
+	const confirmParam = params.get('confirm') ?? '';
+	// The publish confirm's opt-in email shows its exact reach. The confirm is rendered (hidden) on every
+	// editable draft so it opens without a request, so the counts load with it.
+	const recipients = editable ? await documentRecipientCounts('page') : null;
 	return {
-		labeling: admin && params.get('label') === '1',
+		labeling: admin && params.get('label') === '1', recipients, visibilityOptions: VISIBILITY_OPTIONS.page,
 		family, csrf, admin, editable, commenting, doc, versions, version, draft, published, sections, threads, counts, filter, changes, removed,
-		href, edit, editingSection, confirm: params.get('confirm') ?? '', toast, error: edit ? '' : result.error, active: params.get('thread') ?? '', focus: params.get('at') ?? (editParam ? (editingSection?.slug ?? 'new') : ''),
+		href, edit, editingSection, confirm: confirmParam, toast, error: edit ? '' : result.error, active: params.get('thread') ?? '', focus: params.get('at') ?? (editParam ? (editingSection?.slug ?? 'new') : ''),
 	};
 }
 

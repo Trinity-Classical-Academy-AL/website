@@ -31,25 +31,27 @@ test('slotStarted and startedBy treat earlier dates and started times as past', 
 	assert.equal(startedBy(today, '23:59', today), slotStarted(today, '23:59'));
 });
 
-dbtest('document emails go only to guardians who can see the document, never merged households', async (t) => {
-	const { db, dbReady, documentRecipients } = await school();
+dbtest('document emails go only to households who can see the document, never merged households', async (t) => {
+	const { db, dbReady, recipientPool, pickRecipients, schoolYearOf } = await school();
 	await dbReady();
-	const a = await family(t), b = await family(t), merged = await family(t);
+	const a = await family(t), b = await family(t), merged = await family(t), notEnrolled = await family(t);
+	// Guardian means a child enrolled this year or next (access.ts), the same rule canSee uses.
+	for (const [home, grade] of [[a, '5'], [b, '3'], [merged, '3']]) {
+		const child = randomUUID();
+		await db()`insert into children (id, family_id, kind, name, grade) values (${child}, ${home.id}, 'student', 'Kid', ${grade})`;
+		await db()`insert into enrollments (id, child_id, school_year, grade, status) values (${randomUUID()}, ${child}, ${schoolYearOf()}, ${grade}, 'enrolled')`;
+	}
 	await db()`update families set merged_into_id = ${a.id} where id = ${merged.id}`;
-	await db()`insert into children (id, family_id, kind, name, grade) values (${randomUUID()}, ${b.id}, 'student', 'Grade kid', '3')`;
-	const doc = async (audience, extra = {}) => {
-		const id = randomUUID();
-		await db()`insert into school_documents (id, title, audience, grade, family_id, status) values (${id}, 'Doc', ${audience}, ${extra.grade ?? ''}, ${extra.familyId ?? null}, 'published')`;
-		t.after(async () => { await db()`delete from school_documents where id = ${id}`; });
-		return id;
-	};
-	const ids = async (docId) => (await documentRecipients(docId)).map((row) => String(row.id));
-	const forA = await ids(await doc('family', { familyId: a.id }));
-	assert.deepEqual(forA, [a.id], 'a one-family document emails only that family');
-	const grade = await ids(await doc('grade', { grade: '3' }));
+	const pool = await recipientPool();
+	const ids = (doc) => pickRecipients({ kind: 'file', ...doc }, pool).households.map((home) => home.id);
+	assert.deepEqual(ids({ audience: 'family', familyId: a.id }), [a.id], 'a one-family document emails only that family');
+	const grade = ids({ audience: 'grade', grade: '3' });
 	assert.ok(grade.includes(b.id)); assert.ok(!grade.includes(a.id));
-	const everyone = await ids(await doc('everyone'));
-	assert.ok(everyone.includes(a.id) && everyone.includes(b.id)); assert.ok(!everyone.includes(merged.id), 'merged households are left out');
+	const everyone = ids({ audience: 'everyone' });
+	assert.ok(everyone.includes(a.id) && everyone.includes(b.id));
+	assert.ok(!everyone.includes(merged.id), 'merged households are left out');
+	assert.ok(!everyone.includes(notEnrolled.id), 'a household with no enrolled child is not a guardian');
+	assert.deepEqual(ids({ audience: 'staff' }), [], 'Staff only never emails families');
 });
 
 dbtest('a sent announcement is never re-published, re-emailed or pulled back to draft by a stale form', async (t) => {

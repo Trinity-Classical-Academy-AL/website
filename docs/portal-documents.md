@@ -10,8 +10,9 @@ Format is a property shown as a small tag (`Page`, `PDF`, `File`), never a place
 | `/staff/documents/<slug>` | A page's review workspace (edit, comment, publish). Opened from either list; keeps the area it was opened from. Only the **draft** takes comments; published and archived versions read clean with *Switch to the open draft* (or *Start new draft*). |
 | `/staff/documents` | Teacher's list of pages in review ("Review drafts"). Admins in the Admin area are sent to `/admin/documents`. |
 | `/admin/forms` | Admin › Forms (families' "To do"). `/admin/documents?tab=forms…` redirects here (301). |
-| `/documents` | Everyone's reading page (families, teachers, admins): "For your family" first, then by category. Pages open the reader `/documents/<slug>`; files open a preview (`?doc=<id>`). |
-| `/documents/file/<id>` | A file's download (`?inline=1` previews a PDF). `/g/documents/file?id=` still works for families. |
+| `/documents` | Everyone's reading page (families, teachers, admins, prospects): "For your family" first, then by category. Pages open the reader `/documents/<slug>`; files open a preview (`?doc=<id>`). Staff only rows carry a small "Staff only" tag. |
+| `/documents/<slug>` | The reader: the published version only. Signed out, a **Public** document reads in a plain public page (no portal sidebar, no staff links); anything else redirects to sign-in. |
+| `/documents/file/<id>` | A file's download (`?inline=1` previews a PDF). A **Public** file opens without sign-in. `/g/documents/file?id=` still works for families. |
 | `/g/documents`, `/g/documents/<id>` | Redirect to `/documents` (keeping `?doc=` and `?q=`). |
 
 ## Comments are for drafts
@@ -23,20 +24,54 @@ review page's actions, and don't load their comments at all. Readers (`/document
 
 ## Who can see it
 
-One rule, `canSee(document, viewer)` in `packages/school/src/document-access.ts`, for both
-kinds. Stored values are unchanged; only the labels are new.
+One field, **Who can see it**, identical for both kinds, with "Admins always see everything."
+under it. One rule, `canSee(document, viewer)` in `packages/school/src/document-access.ts`, decides
+for both kinds; `viewer` is `null` for someone signed out. Access is the union of a person's roles
+(a teacher who is also a parent sees both sides).
 
-| Kind | Stored `audience` | Label | Who sees it |
-|---|---|---|---|
-| page | `families` | Families and staff | guardians, staff, students |
-| page | `staff` | Staff only | staff |
-| file | `everyone` | Families and staff | guardians, staff |
-| file | `grade` | *3rd grade* families | guardians with a student in that grade |
-| file | `family` | One family | that household's guardians |
+| Label | Helper | Page stores | File stores | Who sees it |
+|---|---|---|---|---|
+| Public | Anyone with the link. No sign-in. Can be linked from trinityclassical.academy. | `public` | `public` | everyone, signed in or not |
+| Families and staff | Every family and all staff, after signing in. Not on the public website. | `families` | `everyone` | guardians, staff (and students, pages only) |
+| Staff only | Teachers and admins, after signing in. Families cannot see it. | `staff` | `staff` | staff |
+| One grade (uploads) | Families with a student in this grade, plus staff. | | `grade` | guardians with a student in that grade, staff |
+| One family (uploads) | Only this family, plus admins. No other families or teachers. | | `family` | that household's guardians |
 
-Admins always see everything. Prospects, applicants and other sign-ins without one of those
-roles see none of it. The reading page also leaves out other households' files for admins
-(`inReadingList`): admins manage those from Admin › Documents.
+Admins see everything. Prospects, applicants and other sign-ins without one of those roles see
+**Public only**. New documents start at Families and staff; Public is always a choice. A written
+document's visibility is changed from its review page (*Who can see it*, admins); an upload's in
+its sheet. Changing it never emails. The reading page leaves out other households' files for
+admins (`inReadingList`): admins manage those from Admin › Documents.
+
+Stored values were kept (`families` and `everyone` both read "Families and staff"). The schema
+change is additive: `documents.audience`'s check (`documents_audience_check`) is widened in place
+to allow `public`, once, by a guarded block in `school-docs-schema.ts`; `school_documents.audience`
+never had a check, so `public` and `staff` needed no schema change there (the app writes only the
+five values above; anything else is saved as `everyone`).
+
+### Signed out
+
+Middleware lets a signed-out `GET` through to exactly two paths, and only while the document is
+published and Public: `/documents/<slug>` (`publicDocExists`) and `/documents/file/<id>`
+(`publicFileExists`). Everything else there (Families and staff, Staff only, a draft, a document
+that doesn't exist) redirects to sign-in the same way, so nothing about it leaks. The page and the
+file route check `canSee` again. Drafts are never public. Public pages are sent `private, no-cache`
+with no CDN copy, so a visibility change takes effect at once.
+
+## Email is opt-in, at publish
+
+Visibility and notification are separate. Publishing (a written document's *Publish* confirm, or
+an upload's *Publish*) states both facts, for example "Anyone with the link can read it. No one is
+emailed." Under it is one checkbox, **off by default**: "Email families that it's available"
+("Email staff that it's available" for Staff only), with the exact number it would reach for the
+current choice ("Would email 12 families and 4 staff."). Recipients follow visibility
+(`pickRecipients`): enrolled households for the family rungs (that grade, or that one family), and
+people with staff or admin access for Public, Families and staff, Staff only and One grade. Public
+never emails the public. One email per account: a teacher whose household is emailed gets that one.
+
+Nothing else emails: not saving, drafts, unpublishing, visibility changes, the schema change or
+seeds. The email is the `document.new` template (Developer › Emails), logged in the email audit
+log; locally (`DEV_LOCAL=1`) it is logged and never sent.
 
 ## Categories
 
@@ -52,6 +87,3 @@ under Handbooks & policies.
 | `Letters` | Letters |
 | `Forms and info` | General info |
 | anything else | General info (near matches such as `Handbook` or `Newsletters` map to their category) |
-
-Nothing here emails on its own. An uploaded file emails families only when an admin ticks
-"Email families that it's available" and publishes.

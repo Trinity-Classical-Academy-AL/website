@@ -10,10 +10,20 @@ create table if not exists documents (
   slug text not null unique,
   title text not null,
   description text not null default '',
-  audience text not null default 'families' check (audience in ('families', 'staff')),
+  audience text not null default 'families' check (audience in ('public', 'families', 'staff')),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+-- "Who can see it" gained Public (Phase 2). Databases made before then have the two-value check
+-- under Postgres's default name; widen it once, in place. Additive: no stored value changes, and
+-- every existing row ('families' or 'staff') passes the wider check. A no-op once widened.
+do $$ begin
+  if exists (select 1 from pg_constraint where conname = 'documents_audience_check' and conrelid = 'documents'::regclass
+      and pg_get_constraintdef(oid) not like '%public%') then
+    alter table documents drop constraint documents_audience_check;
+    alter table documents add constraint documents_audience_check check (audience in ('public', 'families', 'staff'));
+  end if;
+end $$;
 create table if not exists document_versions (
   id uuid primary key,
   document_id uuid not null references documents(id) on delete cascade,

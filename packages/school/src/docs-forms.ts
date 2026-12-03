@@ -9,7 +9,8 @@ import { routeEmail } from './accounts.ts';
 import { saveFlyerBytes, readFlyerBytes } from './flyers.ts';
 import { csvResponse, toCsv } from './csv.ts';
 import type postgres from 'postgres';
-import { canSee, inReadingList, type AccessDoc } from './document-access.ts';
+import { canSee, fileAudience, inReadingList, type AccessDoc, type FileAudience, type RecipientCount } from './document-access.ts';
+import { notifyDocument } from './document-notify.ts';
 
 /**
  * Older saves passed JSON.stringify(...) into a jsonb parameter. postgres.js encoded that string again,
@@ -29,7 +30,7 @@ export function jsonValue<T>(value: unknown, fallback: T): T {
 	return current as T;
 }
 
-export type DocAudience = 'everyone' | 'grade' | 'family';
+export type DocAudience = FileAudience;
 /** A form question. `choice` questions list their options; `file` answers store an uploaded file ("key|name"). */
 export type Question = { id: string; label: string; type: string; required: boolean; options?: string[] };
 export const FORM_PURPOSES = [
@@ -94,8 +95,11 @@ export async function listGuardianDocuments(family: FamilyView, query = '') {
 		.filter((doc) => !needle || `${doc.title} ${doc.category}`.toLowerCase().includes(needle));
 }
 
-/** One published file this person may open (`canSee`: admins may open any). */
-export async function readGuardianDocument(family: FamilyView, id: string) {
+/**
+ * One published file this person may open (`canSee`: admins may open any). `family` null is
+ * someone signed out: only a published Public file.
+ */
+export async function readGuardianDocument(family: FamilyView | null, id: string) {
 	await dbReady();
 	if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
 	const [row] = await db()`
@@ -104,13 +108,21 @@ export async function readGuardianDocument(family: FamilyView, id: string) {
 	`;
 	if (!row) return null;
 	const doc = guardianDocument(row);
-	return canSee(fileOf(doc), viewerOf(family, await familyStudents(family.id))) ? doc : null;
+	return canSee(fileOf(doc), family ? viewerOf(family, await familyStudents(family.id)) : null) ? doc : null;
 }
 
-export async function readDocumentBytes(family: FamilyView, id: string) {
+/** Is this a published Public file? (Signed-out downloads: nothing else gets through.) */
+export async function publicFileExists(id: string): Promise<boolean> {
+	await dbReady();
+	if (!/^[0-9a-f-]{36}$/i.test(id)) return false;
+	const [row] = await db()`select 1 from school_documents where id = ${id} and status = 'published' and audience = 'public'`;
+	return Boolean(row);
+}
+
+export async function readDocumentBytes(family: FamilyView | null, id: string) {
 	const doc = await readGuardianDocument(family, id);
 	if (!doc) {
-		logPortalEvent('warn', 'document_denied', { familyId: family.id, documentId: id });
+		logPortalEvent('warn', 'document_denied', { familyId: family?.id ?? '', documentId: id });
 		return null;
 	}
 	const rows = await db()`select file_key from school_documents where id = ${id}`;
@@ -129,10 +141,14 @@ export async function saveSchoolDocument(input: {
 	publish: boolean;
 	file?: { bytes: Uint8Array; name: string; contentType: string };
 	email: boolean;
-}): Promise<Result<{ id: string }>> {
+}): Promise<Result<{ id: string; emailed: RecipientCount | null }>> {
 	await dbReady();
 	const title = input.title.trim().slice(0, 160);
 	if (!title) return { ok: false, error: 'Add a title.' };
+	input = { ...input, audience: fileAudience(input.audience) };
+	// Only a grade or family choice keeps its grade or family.
+	if (input.audience !== 'grade') input.grade = '';
+	if (input.audience !== 'family') input.familyId = '';
 	if (input.audience === 'grade' && !input.grade) return { ok: false, error: 'Choose a grade.' };
 	if (input.audience === 'family' && !input.familyId) return { ok: false, error: 'Choose a family.' };
 	let fileKey = '';
@@ -168,30 +184,11 @@ export async function saveSchoolDocument(input: {
 			values (${id}, ${title}, ${input.category}, ${input.audience}, ${input.grade}, ${input.familyId || null}, ${status}, ${fileKey}, ${fileName}, ${contentType}, ${size})
 		`;
 	}
-	if (input.publish && input.email) await emailDocument(id, title);
-	return { ok: true, id };
-}
-
-/** Guardians who can see this document (the guardian half of `canSee`), merged-away households left out. Staff are never emailed. */
-export async function documentRecipients(id: string) {
-	await dbReady();
-	return db()`
-		select f.id, f.email from families f
-		join school_documents d on d.id = ${id}
-		where 'guardian' = any(f.roles) and f.merged_into_id is null
-			and (
-				d.audience = 'everyone'
-				or (d.audience = 'family' and d.family_id = f.id)
-				or (d.audience = 'grade' and exists (select 1 from children c where c.family_id = f.id and c.kind = 'student' and c.grade = d.grade))
-			)
-	`;
-}
-
-async function emailDocument(id: string, title: string) {
-	const guardians = await documentRecipients(id);
-	for (const guardian of guardians) {
-		await sendTemplate('document.new', await routeEmail(String(guardian.id), 'announcements', String(guardian.email)), { title, link: `${portalOrigin()}/documents` });
-	}
+	// Email only when the admin ticked the box and published, right now. Never on a draft.
+	const emailed = input.publish && input.email
+		? await notifyDocument({ kind: 'file', audience: input.audience, grade: input.grade, familyId: input.familyId, title, link: `${portalOrigin()}/documents?doc=${id}` })
+		: null;
+	return { ok: true, id, emailed };
 }
 
 export async function listAdminDocuments() {

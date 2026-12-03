@@ -7,12 +7,19 @@ Format is a property shown as a small tag (`Page`, `PDF`, `File`), never a place
 | Where | What |
 |---|---|
 | `/admin/documents` | Admin › Documents: every page and file in one list (Document, Category, Who can see it, Status, Updated), filter by category. **New document** → *Write it here* or *Upload a file*. |
-| `/staff/documents/<slug>` | A page's review workspace (edit, comment, publish). Opened from either list; keeps the area it was opened from. |
+| `/staff/documents/<slug>` | A page's review workspace (edit, comment, publish). Opened from either list; keeps the area it was opened from. Only the **draft** takes comments; published and archived versions read clean with *Switch to the open draft* (or *Start new draft*). |
 | `/staff/documents` | Teacher's list of pages in review ("Review drafts"). Admins in the Admin area are sent to `/admin/documents`. |
 | `/admin/forms` | Admin › Forms (families' "To do"). `/admin/documents?tab=forms…` redirects here (301). |
 | `/documents` | Everyone's reading page (families, teachers, admins): "For your family" first, then by category. Pages open the reader `/documents/<slug>`; files open a preview (`?doc=<id>`). |
 | `/documents/file/<id>` | A file's download (`?inline=1` previews a PDF). `/g/documents/file?id=` still works for families. |
 | `/g/documents`, `/g/documents/<id>` | Redirect to `/documents` (keeping `?doc=` and `?q=`). |
+
+## Comments are for drafts
+
+Staff comment on a draft only. Published and archived versions refuse every comment change
+(new comment, reply, resolve, reopen, import) in `school-docs.ts` (`commentLock`) and in the
+review page's actions, and don't load their comments at all. Readers (`/documents`,
+`/documents/<slug>`) never load comments.
 
 ## Who can see it
 

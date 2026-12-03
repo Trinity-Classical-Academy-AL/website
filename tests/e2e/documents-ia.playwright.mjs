@@ -297,6 +297,89 @@ try {
 		await context.close();
 	}
 
+	// 8. Only a draft takes comments. A published version reads clean, without Reader view or a composer.
+	const commentUi = (page) => page.locator('.sd-rail, [data-sd-composer], [data-sd-float], [data-sd-rail-open], form input[name="action"][value="comment"], form input[name="action"][value="thread-status"]').count();
+	{
+		const { context, page } = await open('office');
+		// Published, no draft: read-only, with Start new draft; the comment made while it was a draft isn't shown.
+		await visit(page, `/staff/documents/${seed.studentHandbook}`);
+		const main = page.locator('.shell-d');
+		assert.equal(await main.getByRole('link', { name: 'Reader view' }).count(), 0, 'no Reader view toggle');
+		assert.equal(await commentUi(page), 0, 'no comment rail, composer or comment forms on a published version');
+		assert.equal(await page.locator('[data-sd-root]').count(), 0, 'select-to-comment never binds');
+		const lock = main.locator('[data-sd-lock]');
+		assert.match(await lock.innerText(), /published version\. It’s read-only/);
+		assert.equal(await lock.getByRole('button', { name: 'Start new draft' }).count(), 1);
+		assert.equal(await lock.getByRole('link', { name: 'Switch to the open draft' }).count(), 0);
+		assert.doesNotMatch(await main.innerText(), new RegExp(seed.handbookNote), 'staff comments stay off the published view');
+		await shot(page, 'staff-published-readonly-1440');
+		// A forged comment on the published version is refused by the server and writes nothing.
+		const forged = await page.evaluate(async (version) => {
+			const body = new FormData();
+			body.set('csrf', document.querySelector('[data-sd-lock] input[name="csrf"]').value);
+			body.set('action', 'comment');
+			body.set('version', version);
+			body.set('section', document.querySelector('[data-sd-section]').dataset.sdSection);
+			body.set('body', 'Forged note on a published version');
+			const response = await fetch(location.pathname, { method: 'POST', body, redirect: 'manual' });
+			return { status: response.status, text: await response.text() };
+		}, seed.studentHandbookVersion);
+		assert.equal(forged.status, 409, 'the comment action refuses a published version');
+		assert.match(forged.text, /Published versions are read-only/);
+		await visit(page, `/staff/documents/${seed.studentHandbook}`);
+		assert.doesNotMatch(await main.innerText(), /Forged note/);
+
+		// Published with a draft open: the published version points to it, the draft takes comments.
+		await visit(page, `/staff/documents/${seed.visitorPolicy}?version=${seed.visitorPolicyVersion}`);
+		assert.equal(await commentUi(page), 0);
+		const toDraft = page.locator('.shell-d [data-sd-lock]').getByRole('link', { name: 'Switch to the open draft' });
+		assert.equal(await toDraft.getAttribute('href'), `/staff/documents/${seed.visitorPolicy}?version=${seed.visitorDraft}`);
+		assert.equal(await page.locator('.shell-d [data-sd-lock]').getByRole('button', { name: 'Start new draft' }).count(), 0);
+		await toDraft.click();
+		await urlLike(page, new RegExp(`version=${seed.visitorDraft}`));
+		await page.locator('.shell-d [data-sd-root]').waitFor();
+		assert.equal(await page.locator('.shell-d [data-sd-lock]').count(), 0, 'a draft has no read-only notice');
+		assert.equal(await page.locator('.shell-d .sd-rail').count(), 1, 'a draft has the comment rail');
+		// Select a passage, comment on it, and the thread shows in the rail.
+		await page.locator('.shell-d [data-sd-body]').first().evaluate((body) => {
+			const text = [...body.querySelectorAll('*'), body].flatMap((node) => [...node.childNodes]).find((node) => node.nodeType === 3 && node.textContent.includes('first section'));
+			const start = text.textContent.indexOf('first section');
+			const range = document.createRange();
+			range.setStart(text, start); range.setEnd(text, start + 'first section'.length);
+			document.getSelection().removeAllRanges(); document.getSelection().addRange(range);
+			body.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+		});
+		await page.locator('.shell-d [data-sd-float]:not([hidden])').click();
+		const composer = page.locator('.shell-d [data-sd-composer]');
+		await composer.locator('textarea[name="body"]').fill(`Draft note ${seed.mailMark}`);
+		await composer.getByRole('button', { name: 'Comment' }).click();
+		await urlLike(page, /[?&]thread=/);
+		assert.match(await page.locator('.shell-d .sd-rail').innerText(), new RegExp(`Draft note ${seed.mailMark}`));
+		await shot(page, 'staff-draft-commenting-1440');
+		await context.close();
+	}
+	{
+		// A teacher (not an admin) on a published version with no draft: read-only, no way to start one.
+		const { context, page } = await open('teacher');
+		await visit(page, `/staff/documents/${seed.studentHandbook}`);
+		assert.equal(await commentUi(page), 0);
+		assert.match(await page.locator('.shell-d [data-sd-lock]').innerText(), /An admin can start a new draft/);
+		await context.close();
+	}
+	for (const who of ['ada', 'headTeacher']) {
+		// Readers never see comment UI or staff comments, whoever reads.
+		const { context, page } = await open(who);
+		for (const slug of [seed.studentHandbook, seed.visitorPolicy]) {
+			await visit(page, `/documents/${slug}`);
+			assert.equal(await commentUi(page), 0, `${who}: no comment UI in the reader`);
+			assert.equal(await page.locator('[data-sd-root], [data-sd-lock]').count(), 0);
+			const all = await page.locator('.shell-d').innerText();
+			assert.doesNotMatch(all, new RegExp(`${seed.handbookNote}|Draft note|Comment`), `${who}: no comments in the reader`);
+		}
+		if (who === 'ada') await shot(page, 'family-reader-1440');
+		await context.close();
+	}
+
 	assert.deepEqual(errors, []);
 	console.log('Documents IA passed: one admin list, New document chooser, Forms tab, one /documents page, old links');
 } finally {

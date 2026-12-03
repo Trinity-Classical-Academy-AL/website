@@ -193,7 +193,7 @@ function bind(root: HTMLElement) {
 	root.querySelector('[data-sd-rail-close]')?.addEventListener('click', () => rail?.classList.remove('open'));
 
 	// 4. Select to comment.
-	const readOnly = root.hasAttribute('data-sd-readonly') || !composer;
+	const readOnly = !composer;
 	let pending: { section: string; quote: string; occurrence: number; top: number } | null = null;
 	function selectionInfo() {
 		const selection = document.getSelection();

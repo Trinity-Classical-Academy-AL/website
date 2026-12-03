@@ -159,9 +159,6 @@ dbtest('comments anchor to a passage, follow the text, and import idempotently',
 	threads = await docThreads(draft.id);
 	assert.deepEqual(threads.map((item) => [item.quote, item.anchored]), [['the office', false], ['by 8:30', true]], 'an unanchored thread sits at the top of its section');
 
-	await publishDocVersion(draft.id, 'a');
-	assert.equal((await addDocComment({ sectionId: oldSection.id, body: 'Late note', author })).ok, false, 'archived versions take no comments');
-
 	const item = { documentSlug: 'family-handbook', sectionSlug: 'attendance', externalId: 'gdoc-1', source: 'gdoc', authorName: 'Reviewer', body: 'Imported', quote: 'front desk', createdAt: '2026-11-01T15:00:00Z', resolved: true, resolvedBy: 'Reviewer' };
 	const first = await importDocComment(item);
 	assert.ok(first.ok && first.created);
@@ -172,6 +169,81 @@ dbtest('comments anchor to a passage, follow the text, and import idempotently',
 	assert.equal((await importDocComment({ ...item, externalId: 'gdoc-3', parentExternalId: 'nope' })).ok, false, 'replies need their thread first');
 	const imported = (await docThreads(draft.id, 'resolved')).find((row) => row.id === first.id);
 	assert.equal(imported.replies.length, 1); assert.equal(imported.anchored, true); assert.equal(imported.createdAt.slice(0, 10), '2026-11-01');
+
+	await publishDocVersion(draft.id, 'a');
+	assert.equal((await addDocComment({ sectionId: oldSection.id, body: 'Late note', author })).ok, false, 'archived versions take no comments');
+});
+
+dbtest('only a draft takes comments: published and archived versions refuse every comment change', async (t) => {
+	await fresh(t);
+	const { createDoc, saveDocSection, publishDocVersion, startDocDraft, docSections, addDocComment, setDocThreadStatus, docThreads, importDocComment, commentLock, db } = await school();
+	const doc = await createDoc({ title: 'Family Handbook', audience: 'families', by: 'a' });
+	await saveDocSection({ versionId: doc.versionId, title: 'Attendance', body: 'Call the office by 8:30.', by: 'a' });
+	const author = { name: 'Claire Bennett', email: 'staff@example.com' };
+	// A thread made while v1 was a draft, then v1 is published with it.
+	const early = await addDocComment({ sectionId: (await docSections(doc.versionId))[0].id, body: 'Before publishing', author });
+	assert.ok(early.ok, 'a draft takes comments');
+	assert.ok((await publishDocVersion(doc.versionId, 'a')).ok);
+	const [published] = await docSections(doc.versionId);
+	const item = { documentSlug: doc.slug, sectionSlug: 'attendance', externalId: 'gdoc-p1', source: 'gdoc', authorName: 'Reviewer', body: 'Imported', quote: 'the office' };
+
+	const refuses = async (sectionId, threadId, versionId, state) => {
+		const reason = new RegExp(`${state === 'published' ? 'Published' : 'Archived'} versions are read-only`);
+		const fresh = await addDocComment({ sectionId, body: 'Late note', quote: 'the office', author });
+		assert.equal(fresh.ok, false, `${state}: no new comment`); assert.match(fresh.error, reason);
+		const reply = await addDocComment({ sectionId, parentId: threadId, body: 'Late reply', author });
+		assert.equal(reply.ok, false, `${state}: no reply`); assert.match(reply.error, reason);
+		for (const status of ['resolved', 'open']) {
+			const change = await setDocThreadStatus(threadId, status, 'admin@example.com');
+			assert.equal(change.ok, false, `${state}: can’t ${status === 'open' ? 'reopen' : 'resolve'}`); assert.match(change.error, reason);
+		}
+		const imported = await importDocComment({ ...item, versionId });
+		assert.equal(imported.ok, false, `${state}: no import into it`);
+	};
+
+	// Published: nothing changes, and no draft means an import by slug has nowhere to go.
+	await refuses(published.id, early.id, doc.versionId, 'published');
+	const noDraft = await importDocComment(item);
+	assert.equal(noDraft.ok, false); assert.match(noDraft.error, /Start a draft/);
+
+	// Resolved on the published version stays as it was (the refused reopen didn't land).
+	const [{ count }] = await db()`select count(*)::int as count from document_comments where section_id = ${published.id}`;
+	assert.equal(count, 1, 'refused comments and replies wrote nothing');
+
+	// A new draft takes comments; by slug, imports go to the draft.
+	const draft = await startDocDraft(doc.id, 'a');
+	const [draftSection] = await docSections(draft.id);
+	const onDraft = await addDocComment({ sectionId: draftSection.id, body: 'On the draft', quote: 'the office', author });
+	assert.ok(onDraft.ok);
+	assert.ok((await addDocComment({ sectionId: draftSection.id, parentId: onDraft.id, body: 'Reply', author })).ok);
+	assert.ok((await setDocThreadStatus(onDraft.id, 'resolved', 'admin@example.com')).ok);
+	assert.ok((await setDocThreadStatus(onDraft.id, 'open', 'admin@example.com')).ok, 'a draft thread reopens');
+	const toDraft = await importDocComment(item);
+	assert.ok(toDraft.ok && toDraft.created);
+	assert.ok((await docThreads(draft.id)).some((thread) => thread.id === toDraft.id), 'an import by slug lands on the draft');
+
+	// Archived (v1 after v2 is published): still nothing changes.
+	assert.ok((await publishDocVersion(draft.id, 'a')).ok);
+	await refuses(published.id, early.id, doc.versionId, 'archived');
+	await refuses(draftSection.id, onDraft.id, draft.id, 'published');
+
+	assert.equal(commentLock('draft'), null);
+	assert.match(commentLock('published'), /read-only/);
+	assert.match(commentLock('archived'), /read-only/);
+	assert.match(commentLock(undefined), /gone/);
+});
+
+test('the review page enforces draft-only comments on the server and shows published versions clean', () => {
+	const loader = read('portal/src/lib/pages/doc-review.ts');
+	assert.match(loader, /comment: async \(form\) => \{\n\t\t\tconst locked = draftOnly\(form\);\n\t\t\tif \(locked\) return locked;/, 'commenting checks the version first');
+	assert.match(loader, /'thread-status': async \(form\) => \{\n\t\t\tconst locked = draftOnly\(form\);\n\t\t\tif \(locked\) return locked;/, 'resolving and reopening check the version first');
+	assert.match(loader, /const allThreads = version && commenting \? await docThreads\(version\.id\) : \[\];/, 'published and archived versions don’t load comments');
+	const page = read('portal/src/pages/staff/documents/[slug].astro');
+	assert.doesNotMatch(page, /Reader view/);
+	assert.match(page, /\{commenting && <CommentRail /);
+	assert.match(page, /Switch to the open draft/);
+	assert.match(page, /Start new draft/);
+	assert.match(page, /data-sd-root=\{commenting \? '' : undefined\}/, 'the select-to-comment script binds only on a draft');
 });
 
 test('only admins change documents; staff comment; families read published family documents', () => {

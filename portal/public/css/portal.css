@@ -2790,6 +2790,10 @@ button.tb-d:focus-visible,.tb-step:focus-visible{outline:2px solid var(--forest)
 .sd-work{position:relative}
 .sd-note{margin:0 0 20px;font-size:13px;color:var(--sd-mute)}
 .sd-grid{display:grid;grid-template-columns:minmax(0,700px) minmax(280px,320px);gap:48px;align-items:start}
+.sd-grid.sd-solo{grid-template-columns:minmax(0,700px)}
+.sd-lock{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;max-width:700px;margin:0 0 24px;padding:12px 16px;border:1px solid var(--sd-line);border-radius:var(--sd-r);background:var(--sd-wash);font-size:14px;color:var(--sd-soft)}
+.sd-lock p{flex:1 1 280px;margin:0}
+.sd-lock form{margin:0}
 .sd-hl{background:var(--sd-hl);color:inherit;border-radius:2px;cursor:pointer;transition:background .12s}
 .sd-hl.on{background:var(--sd-hl-on)}
 .sd-hl.done{background:#ecebe6}
@@ -2875,7 +2879,7 @@ button.tb-d:focus-visible,.tb-step:focus-visible{outline:2px solid var(--forest)
   html:has(.sd) .shell-d{display:none!important}
   html:has(.sd) .shell-m{display:block!important}
   html:has(.sd) .shell-m .mapp>:not(.mwrap){display:none!important}
-  html:has(.sd) .ahead,html:has(.sd) .atabs,html:has(.sd) .toast,html:has(.sd) .interaction-toasts,html:has(.sd) .sd-rail,html:has(.sd) .sd-rail-open,html:has(.sd) .sd-float,html:has(.sd) .sd-tools,html:has(.sd) .sd-note{display:none!important}
+  html:has(.sd) .ahead,html:has(.sd) .atabs,html:has(.sd) .toast,html:has(.sd) .interaction-toasts,html:has(.sd) .sd-rail,html:has(.sd) .sd-rail-open,html:has(.sd) .sd-float,html:has(.sd) .sd-tools,html:has(.sd) .sd-note,html:has(.sd) .sd-lock{display:none!important}
   html:has(.sd) .awrap{padding:0!important}
   html:has(.sd) .awrap>*{margin:0!important}
   .sd{max-width:none;color:#000}

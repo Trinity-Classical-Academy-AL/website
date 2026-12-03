@@ -4,7 +4,7 @@ import { writeFileSync } from 'node:fs';
 process.env.ADMISSIONS_STORE = 'file';
 process.env.FAMILY_SESSION_SECRET ||= 'ci-family-secret';
 
-const { db, dbReady, hashPassword, issueFamilySession, saveSchoolDocument, saveSchoolForm, addTourSlot, schoolYearOf, createDoc, saveDocSection, publishDocVersion } = await import('@tca/school');
+const { db, dbReady, hashPassword, issueFamilySession, saveSchoolDocument, saveSchoolForm, addTourSlot, schoolYearOf, createDoc, saveDocSection, publishDocVersion, startDocDraft, addDocComment } = await import('@tca/school');
 await dbReady();
 
 const stamp = Date.now();
@@ -91,16 +91,23 @@ if (!handbook.ok) throw new Error(handbook.error);
 // Documents in every shape the one list and the reading page show: a published written handbook for
 // families and staff (the old bookmark /staff/documents/<slug>), a published staff-only policy, a
 // calendar for everyone, a 3rd grade supply list (Ada's grade) and an unpublished letter.
-async function published(title, audience) {
+async function published(title, audience, note = '') {
 	const doc = await createDoc({ title, description: '', audience, by: office.email });
 	if (!doc.ok) throw new Error(doc.error);
 	const section = await saveDocSection({ versionId: doc.versionId, title: 'Welcome', body: `${title}: the first section.`, by: office.email });
 	if (!section.ok) throw new Error(section.error);
+	// A staff comment left while it was a draft: it must never reach readers or the published view.
+	if (note && !(await addDocComment({ sectionId: section.id, body: note, quote: 'the first section', author: { name: 'Office', email: office.email } })).ok) throw new Error('comment');
 	const live = await publishDocVersion(doc.versionId, office.email);
 	if (!live.ok) throw new Error(live.error);
 	return doc;
 }
-const studentHandbook = await published(`Student handbook ${stamp}`, 'families');
+const handbookNote = `Staff-only review note ${stamp}`;
+const studentHandbook = await published(`Student handbook ${stamp}`, 'families', handbookNote);
+// Published with a new draft open: the published version points to the draft, the draft takes comments.
+const visitorPolicy = await published(`Visitor policy ${stamp}`, 'families');
+const visitorDraft = await startDocDraft(visitorPolicy.id, office.email);
+if (!visitorDraft.ok) throw new Error(visitorDraft.error);
 const staffPolicy = await published(`Staff conduct policy ${stamp}`, 'staff');
 const fileDoc = (title, category, audience, grade, publish) => saveSchoolDocument({ title, category, audience, grade, familyId: '', publish, email: false, file: { bytes: pdf, name: `${title}.pdf`, contentType: 'application/pdf' } });
 const calendarDoc = await fileDoc(`Spring calendar ${stamp}`, 'Calendars', 'everyone', '', true);
@@ -140,6 +147,11 @@ const seed = {
 	handbook: handbook.slug,
 	teacher,
 	studentHandbook: studentHandbook.slug,
+	studentHandbookVersion: studentHandbook.versionId,
+	handbookNote,
+	visitorPolicy: visitorPolicy.slug,
+	visitorPolicyVersion: visitorPolicy.versionId,
+	visitorDraft: visitorDraft.id,
 	staffPolicy: staffPolicy.slug,
 	calendarDoc: calendarDoc.id,
 	supplyDoc: supplyDoc.id,

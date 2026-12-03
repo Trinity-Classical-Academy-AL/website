@@ -205,7 +205,7 @@ export async function staffRoster(email: string): Promise<{ me: string; students
 		select c.id, c.name, c.grade, c.teacher, coalesce(nullif(f.household_name, ''), f.name) as family, f.email, h.name as homeroom, h.teacher_email,
 			(select coalesce(nullif(p.name, ''), nullif(e.label, ''), e.email) from family_emails e left join family_people p on p.id = e.person_id where e.email = h.teacher_email limit 1) as teacher_name
 		from children c join families f on f.id = c.family_id
-		left join lateral (select cl.name, cl.teacher_email from class_students cs join classes cl on cl.id = cs.class_id where cs.child_id = c.id and cl.school_year = ${year} and cl.kind = 'homeroom' limit 1) h on true
+		left join lateral (select cl.name, cl.teacher_email from class_students cs join classes cl on cl.id = cs.class_id where cs.child_id = c.id and cl.school_year = ${year} and cl.kind = 'homeroom' and school_year_visible(cl.school_year) limit 1) h on true
 		where c.kind = 'student' and f.merged_into_id is null
 			and exists (select 1 from enrollments e where e.child_id = c.id and e.school_year = ${year} and e.status = 'enrolled')
 		order by array_position(array['K','1','2','3','4','5','6','7','8','9','10','11','12'], upper(c.grade)), c.name`;

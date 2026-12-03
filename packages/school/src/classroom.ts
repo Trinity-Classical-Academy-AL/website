@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { db, dbReady } from './db.ts';
-import { schoolYearOf, shiftSchoolYear } from './applications.ts';
+import { schoolYearOf } from './applications.ts';
 import { routeEmail } from './accounts.ts';
 import { portalOrigin, staffNotifyEmail } from './email.ts';
 import { sendTemplate } from './email-catalog.ts';
 import type { Result } from './result.ts';
 import { ensureSchoolYear, isUuid, placeIn, schoolYearInfo, syncKinds, type PlaceInput } from './class-years.ts';
+import { placeByGradeIn } from './class-plans.ts';
 
 /**
  * The classroom side of the school, set up the way most ACCS schools run:
@@ -139,56 +140,41 @@ export async function listTeachers(): Promise<{ email: string; name: string }[]>
 }
 
 /**
- * Set up a year in one step: a homeroom per grade with that year's enrolled
- * students (placed by their enrollment's grade), each grade's subjects and
- * teacher carried over from the year before (else the usual subjects), and
- * students' grades brought up to date. Classes that already exist are left
- * alone, but new students join them.
+ * The opt-in starter for a year with nothing to carry forward: one class per grade among the
+ * year's enrolled (and pending) students, in the year's attendance grouping, with the usual
+ * subjects, then each unplaced student placed in their grade's class. A grade that already
+ * has a class in that grouping is left alone; nobody already placed moves. An Official year
+ * needs `confirm.effectiveOn` and logs each placement. Last year's classes are copied by
+ * startPlanning (class-plans.ts), not here.
  */
-export async function setUpClasses(year = schoolYearOf(), confirm: PlaceInput = {}): Promise<number> {
+export async function createGradeClasses(year = schoolYearOf(), confirm: PlaceInput = {}): Promise<Result<{ created: number; placed: number }>> {
 	await dbReady();
 	await listTerms(year);
 	await ensureSchoolYear(year);
-	const { primaryGroupingId: grouping, status } = await schoolYearInfo(year);
+	const info = await schoolYearInfo(year);
+	if (info.archived) return { ok: false, error: `${year} is archived. Its classes can’t change.` };
 	if (year === schoolYearOf()) await syncGrades(year);
-	const students = await db()`
-		select c.id, coalesce(nullif(e.grade, ''), c.grade) as grade, c.teacher from children c join enrollments e on e.child_id = c.id
-		where e.school_year = ${year} and e.status = 'enrolled' and c.kind = 'student'`;
-	const teachers = await listTeachers();
-	const byName = new Map(teachers.map((item) => [item.name.toLowerCase(), item.email]));
-	const previous = shiftSchoolYear(year, -1);
-	let created = 0;
-	const grades = [...new Set(students.map((row) => String(row.grade || '').toUpperCase()).filter((grade) => GRADE_ORDER.includes(grade)))];
-	for (const grade of grades) {
-		const [existing] = await db()`select id from classes where school_year = ${year} and kind = 'homeroom' and upper(grade) = ${grade} order by position, name limit 1`;
-		const kids = students.filter((row) => String(row.grade || '').toUpperCase() === grade);
-		const classId = existing ? String(existing.id) : randomUUID();
-		if (!existing) {
-			const [last] = await db()`select id, name, teacher_email from classes where school_year = ${previous} and kind = 'homeroom' and upper(grade) = ${grade} limit 1`;
-			const legacy = kids.map((row) => String(row.teacher || '')).find(Boolean) ?? '';
-			await db()`insert into classes (id, school_year, name, grade, kind, teacher_email, grouping_id, position) values (${classId}, ${year}, ${last ? String(last.name) : gradeName(grade)}, ${grade}, ${grouping ? 'homeroom' : 'section'}, ${last ? String(last.teacher_email || '') : byName.get(legacy.toLowerCase()) ?? ''}, ${grouping}, ${GRADE_ORDER.indexOf(grade)})`;
-			const carried = last ? await db()`select subject, teacher_email, grading, weights, position from courses where class_id = ${last.id} order by position` : [];
-			if (carried.length) {
-				for (const course of carried) await db()`insert into courses (id, class_id, subject, teacher_email, grading, weights, position) values (${randomUUID()}, ${classId}, ${course.subject}, ${course.teacher_email}, ${course.grading}, ${db().json(course.weights)}, ${course.position})`;
-			} else {
-				const subjects = gradingFor(grade) === 'mark' ? SUBJECTS_LOWER : SUBJECTS_UPPER;
-				for (const [index, subject] of subjects.entries()) await db()`insert into courses (id, class_id, subject, teacher_email, grading, position) values (${randomUUID()}, ${classId}, ${subject}, '', ${gradingFor(grade)}, ${index})`;
-			}
+	const grouping = info.primaryGroupingId;
+	const rows = await db()`select distinct upper(coalesce(nullif(e.grade, ''), c.grade)) as grade from children c join enrollments e on e.child_id = c.id
+		where e.school_year = ${year} and e.status in ('enrolled', 'pending') and c.kind = 'student'`;
+	const grades = rows.map((row) => String(row.grade || '')).filter((grade) => GRADE_ORDER.includes(grade)).sort((a, b) => GRADE_ORDER.indexOf(a) - GRADE_ORDER.indexOf(b));
+	if (info.status === 'official' && !confirm.effectiveOn) confirm = { ...confirm, effectiveOn: chicagoDay() };
+	return db().begin(async (sql: any) => {
+		await sql`select pg_advisory_xact_lock(hashtext(${`school-year:${year}`}))`;
+		let created = 0;
+		for (const grade of grades) {
+			const [existing] = await sql`select 1 from classes where school_year = ${year} and grouping_id is not distinct from ${grouping} and upper(grade) = ${grade} limit 1`;
+			if (existing) continue;
+			const classId = randomUUID();
+			await sql`insert into classes (id, school_year, name, grade, kind, teacher_email, grouping_id, position) values (${classId}, ${year}, ${gradeName(grade)}, ${grade}, 'section', '', ${grouping}, ${GRADE_ORDER.indexOf(grade)})`;
+			const subjects = gradingFor(grade) === 'mark' ? SUBJECTS_LOWER : SUBJECTS_UPPER;
+			for (const [index, subject] of subjects.entries()) await sql`insert into courses (id, class_id, subject, teacher_email, grading, position) values (${randomUUID()}, ${classId}, ${subject}, '', ${gradingFor(grade)}, ${index})`;
 			created += 1;
 		}
-		// Only students in no class of this grouping yet: never moves anyone. An official year logs each one.
-		const placed = grouping ? new Set((await db()`select cs.child_id from class_students cs join classes cl on cl.id = cs.class_id where cl.school_year = ${year} and cl.grouping_id = ${grouping}`).map((row) => String(row.child_id))) : new Set<string>();
-		const effectiveOn = confirm.effectiveOn || (status === 'official' ? chicagoDay() : '');
-		await db().begin(async (sql: any) => {
-			for (const kid of kids) {
-				if (placed.has(String(kid.id))) continue;
-				if (!grouping) { await sql`insert into class_students (class_id, child_id) values (${classId}, ${kid.id}) on conflict do nothing`; continue; }
-				const outcome = await placeIn(sql, String(kid.id), classId, { ...confirm, effectiveOn, reason: confirm.reason || 'Set up classes' });
-				if (!outcome.ok) throw new Error(outcome.error);
-			}
-		});
-	}
-	return created;
+		await syncKinds(sql, year);
+		const { placed } = grouping ? await placeByGradeIn(sql, year, grouping, { ...confirm, reason: confirm.reason || 'One class per grade' }) : { placed: 0 };
+		return { ok: true, created, placed } as const;
+	}).catch((error: any) => { if (error?.result) return error.result; throw error; });
 }
 
 /** When a school year begins, each student's grade becomes the one they enrolled in for it. */
@@ -250,7 +236,34 @@ export async function saveClass(input: ClassInput): Promise<Result<{ id: string 
 		return { ok: true, id } as const;
 	});
 }
-export async function deleteClass(id: string): Promise<void> { await dbReady(); await db()`delete from classes where id = ${id}`; }
+/**
+ * Delete a class (with its subjects) unless that would lose something: a class whose subjects
+ * have assignments or scores stays, and so does an Official year's class that still has
+ * students (move them out first, which is logged).
+ */
+export async function deleteClass(id: string): Promise<Result> {
+	await dbReady();
+	if (!isUuid(id)) return { ok: true };
+	return db().begin(async (sql: any) => {
+		const [row] = await sql`select id, name, school_year from classes where id = ${id} for update`;
+		if (!row) return { ok: true } as const;
+		const [work] = await sql`select
+			(select count(*)::int from assignments a join courses co on co.id = a.course_id where co.class_id = ${id}) as assignments,
+			(select count(*)::int from scores s join assignments a on a.id = s.assignment_id join courses co on co.id = a.course_id where co.class_id = ${id}) as scores,
+			(select count(*)::int from class_students where class_id = ${id}) as students`;
+		if (Number(work.assignments) || Number(work.scores)) {
+			const what = Number(work.scores) ? 'assignments and grades' : 'assignments';
+			return { ok: false, error: `${row.name} can’t be deleted: its subjects have ${what}, which deleting would erase. Keep the class, or remove its assignments first.` } as const;
+		}
+		const info = await schoolYearInfo(String(row.school_year), sql);
+		if (info.archived) return { ok: false, error: `${row.school_year} is archived. Its classes can’t change.` } as const;
+		if (info.status === 'official' && Number(work.students)) {
+			return { ok: false, error: `${row.name} still has ${work.students === 1 ? '1 student' : `${work.students} students`} and ${row.school_year} is official. Move ${work.students === 1 ? 'them' : 'them all'} to another class first (each move is logged), then delete it.` } as const;
+		}
+		await sql`delete from classes where id = ${id}`;
+		return { ok: true } as const;
+	});
+}
 
 /**
  * Make a class's roster exactly these students, as a set of placements (placeStudent):
@@ -316,7 +329,9 @@ export async function teachingFor(email: string, admin: boolean, year = schoolYe
 /** Can this person teach (edit) this course? */
 export async function canTeach(courseId: string, email: string, admin: boolean): Promise<boolean> {
 	if (admin) return true;
-	const [row] = await db()`select co.teacher_email, cl.teacher_email as homeroom from courses co join classes cl on cl.id = co.class_id where co.id = ${courseId}`;
+	if (!isUuid(courseId)) return false;
+	// Teachers never reach a course in a year still in Planning.
+	const [row] = await db()`select co.teacher_email, cl.teacher_email as homeroom from courses co join classes cl on cl.id = co.class_id where co.id = ${courseId} and school_year_visible(cl.school_year)`;
 	const me = email.trim().toLowerCase();
 	return !!row && (row.teacher_email === me || (!row.teacher_email && row.homeroom === me));
 }
@@ -401,8 +416,9 @@ export async function reportAbsence(input: { familyId: string; childId: string; 
 	return { ok: true };
 }
 
-async function homeroomTeacher(childId: string): Promise<string> {
-	const [row] = await db()`select cl.teacher_email from class_students cs join classes cl on cl.id = cs.class_id where cs.child_id = ${childId} and cl.kind = 'homeroom' and cl.school_year = ${schoolYearOf()} limit 1`;
+/** The teacher who takes this child's attendance this year (an Official year only). */
+export async function homeroomTeacher(childId: string): Promise<string> {
+	const [row] = await db()`select cl.teacher_email from class_students cs join classes cl on cl.id = cs.class_id where cs.child_id = ${childId} and cl.kind = 'homeroom' and cl.school_year = ${schoolYearOf()} and school_year_visible(cl.school_year) limit 1`;
 	return String(row?.teacher_email || '');
 }
 

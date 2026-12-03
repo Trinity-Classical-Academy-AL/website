@@ -55,7 +55,7 @@ export async function listGroups(): Promise<GroupInfo[]> {
 		db()`select lower(email) as email, roles from family_emails where child_id is null and roles && ${['admin', 'staff']}::text[]`,
 		db()`select cl.grade, lower(t.email) as email from classes cl
 			cross join lateral (select cl.teacher_email as email union select co.teacher_email from courses co where co.class_id = cl.id) t
-			where cl.school_year = ${year} and cl.grade <> '' and t.email <> ''`,
+			where cl.school_year = ${year} and school_year_visible(cl.school_year) and cl.grade <> '' and t.email <> ''`,
 		db()`select id, name from chat_groups order by lower(name)`,
 		db()`select group_id, lower(email) as email from chat_group_members`,
 	]);
@@ -83,7 +83,7 @@ async function reachableFamilies(viewer: Viewer): Promise<{ key: string; name: s
 	const rows = viewer.admin
 		? await db()`select f.id, coalesce(nullif(f.household_name, ''), f.name) as name from families f where f.merged_into_id is null and exists (select 1 from family_emails e where e.family_id = f.id and e.child_id is null) order by 2`
 		: await db()`select distinct f.id, coalesce(nullif(f.household_name, ''), f.name) as name from class_students cs join classes cl on cl.id = cs.class_id join children c on c.id = cs.child_id join families f on f.id = c.family_id
-			where cl.school_year = ${schoolYearOf()} and (cl.teacher_email = ${viewer.email} or exists (select 1 from courses co where co.class_id = cl.id and co.teacher_email = ${viewer.email})) order by 2`;
+			where cl.school_year = ${schoolYearOf()} and school_year_visible(cl.school_year) and (cl.teacher_email = ${viewer.email} or exists (select 1 from courses co where co.class_id = cl.id and co.teacher_email = ${viewer.email})) order by 2`;
 	return rows.map((row) => ({ key: `family:${row.id}`, name: String(row.name) }));
 }
 

@@ -183,6 +183,7 @@ export { PERSON_ROLES, STAGE_LABELS, grantAccess, listAccess, listPeople, person
 export { EMAILS, EMAIL_STAGES, OFF_BY_DEFAULT, emailEnabled, emailOverrides, emailSwitches, emailTemplate, fillTemplate, recentEmails, renderEmail, resetEmailOverride, saveEmailOverride, sendTemplate, setEmailEnabled, type EmailLogRow, type EmailOverride, type EmailTemplate } from './email-catalog.ts';
 export { isRichText, plainToRichText, richTextToPlain, sanitizeRichText } from './rich-text.ts';
 export * from './classroom.ts';
+export * from './class-years.ts';
 export * from './conversations.ts';
 export * from './finance/index.ts';
 export * from './classreach-match.ts';

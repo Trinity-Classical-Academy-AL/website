@@ -12,8 +12,25 @@ Format is a property shown as a small tag (`Page`, `PDF`, `File`), never a place
 | `/admin/forms` | Admin › Forms (families' "To do"). `/admin/documents?tab=forms…` redirects here (301). |
 | `/documents` | Everyone's reading page (families, teachers, admins, prospects): "For your family" first, then by category. Pages open the reader `/documents/<slug>`; files open a preview (`?doc=<id>`). Staff only rows carry a small "Staff only" tag. |
 | `/documents/<slug>` | The reader: the published version only. Signed out, a **Public** document reads in a plain public page (no portal sidebar, no staff links); anything else redirects to sign-in. |
+| `/documents/<slug>/v/<number>` | A previous year (see below): a version that was once published, read-only, with a banner back to the current one. Read by exactly who may read the document today. |
+| `/handbook` | 302 to `/documents/student-handbook` (portal middleware). `trinityclassical.academy/handbook` 302s to the portal's copy (root `netlify.toml`); the website never keeps its own. |
 | `/documents/file/<id>` | A file's download (`?inline=1` previews a PDF). A **Public** file opens without sign-in. `/g/documents/file?id=` still works for families. |
 | `/g/documents`, `/g/documents/<id>` | Redirect to `/documents` (keeping `?doc=` and `?q=`). |
+
+## Previous years
+
+Every publish archives the version it replaces, so a written document's history is its archived
+versions that were once published. When it has any, the reader shows a quiet **Previous years**
+disclosure above the text: the last version published under each label (for example "2025–26
+School Year"), newest first, leaving out the current version's label (`previousYears` /
+`docPreviousYears` in `school-docs.ts`; an unlabeled version stands on its own as "Version N").
+Each opens `/documents/<slug>/v/<number>` (`pastDoc`): that version's text with the banner "This is
+the 2025–26 handbook. See the current one." linking to `/documents/<slug>`, which always reads the
+current published version. Never a draft, never comments, no Review link. A past version opens only
+while the document has a published version, and only to the people `canSee` allows for the
+document's audience today: signed out only when it is Public (`publicPastDocExists` in middleware);
+anything else at that path goes to sign-in like the reader. No schema change: labels and versions
+are the existing `document_versions` rows.
 
 ## Comments are for drafts
 

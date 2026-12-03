@@ -4,7 +4,7 @@ import { writeFileSync } from 'node:fs';
 process.env.ADMISSIONS_STORE = 'file';
 process.env.FAMILY_SESSION_SECRET ||= 'ci-family-secret';
 
-const { db, dbReady, hashPassword, issueFamilySession, saveSchoolDocument, saveSchoolForm, addTourSlot, schoolYearOf, createDoc, saveDocSection, publishDocVersion, startDocDraft, addDocComment } = await import('@tca/school');
+const { db, dbReady, hashPassword, issueFamilySession, saveSchoolDocument, saveSchoolForm, addTourSlot, schoolYearOf, createDoc, saveDocSection, publishDocVersion, startDocDraft, addDocComment, docSections, setDocVersionLabel } = await import('@tca/school');
 await dbReady();
 
 const stamp = Date.now();
@@ -131,6 +131,43 @@ async function draftWith(title, audience) {
 	if (!section.ok) throw new Error(section.error);
 	return doc;
 }
+// Previous years (documents-previous-years): the Public Student Handbook (/handbook points here) published
+// for three school years with an open draft for the next one (a staff note on it), and a Families and staff
+// policy published for two. Each year's text says which year it is.
+async function years(title, audience, labels, note) {
+	const doc = await createDoc({ title, description: '', audience, by: office.email });
+	if (!doc.ok) throw new Error(doc.error);
+	let versionId = doc.versionId;
+	const write = async (label, body) => {
+		await setDocVersionLabel(versionId, label);
+		const [existing] = await docSections(versionId);
+		const section = await saveDocSection({ versionId, id: existing?.id, title: 'Welcome', body, by: office.email });
+		if (!section.ok) throw new Error(section.error);
+		return section;
+	};
+	for (const [index, label] of labels.entries()) {
+		if (index) {
+			const next = await startDocDraft(doc.id, office.email);
+			if (!next.ok) throw new Error(next.error);
+			versionId = next.id;
+		}
+		await write(label, `${title}: the ${label} text.`);
+		const live = await publishDocVersion(versionId, office.email);
+		if (!live.ok) throw new Error(live.error);
+	}
+	if (note) {
+		const next = await startDocDraft(doc.id, office.email);
+		if (!next.ok) throw new Error(next.error);
+		versionId = next.id;
+		const section = await write('2027–28 School Year', `${title}: the next year's draft text.`);
+		if (!(await addDocComment({ sectionId: section.id, body: note, quote: 'draft text', author: { name: 'Office', email: office.email } })).ok) throw new Error('comment');
+	}
+	return doc;
+}
+const yearsNote = `Next year draft note ${stamp}`;
+const yearsHandbook = await years('Student Handbook', 'public', ['2024–25 School Year', '2025–26 School Year', '2026–27 School Year'], yearsNote);
+if (yearsHandbook.slug !== 'student-handbook') throw new Error(`expected the slug student-handbook (got ${yearsHandbook.slug}); seed a fresh database`);
+const yearsPolicy = await years(`Visitor years policy ${stamp}`, 'families', ['2025–26 School Year', '2026–27 School Year'], '');
 const publicDraftDoc = await draftWith(`Public draft handbook ${stamp}`, 'public');
 const staffMailDraft = await draftWith(`Staff memo ${stamp}`, 'staff');
 
@@ -189,6 +226,9 @@ const seed = {
 	publicFile: publicFile.id,
 	publicDraftFile: publicDraftFile.id,
 	publicDraftDoc: publicDraftDoc.slug,
+	yearsHandbook: yearsHandbook.slug,
+	yearsNote,
+	yearsPolicy: yearsPolicy.slug,
 	staffMailDraft: staffMailDraft.slug,
 	staffFile: staffFile.id,
 	cookies: {

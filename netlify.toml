@@ -209,3 +209,21 @@
   from = "/calendar/"
   to = "/resources/"
   status = 301
+
+# ---------------------------------------------------------------------------
+# The Student Handbook lives in the portal (one copy, readable without sign-in
+# while it is Public). 302 so the target can change. Never copy it here.
+# The portal answers /handbook itself (portal/src/middleware.ts).
+# ---------------------------------------------------------------------------
+
+[[redirects]]
+  from = "/handbook"
+  to = "https://portal.trinityclassical.academy/documents/student-handbook"
+  status = 302
+  force = true
+
+[[redirects]]
+  from = "/handbook/"
+  to = "https://portal.trinityclassical.academy/documents/student-handbook"
+  status = 302
+  force = true

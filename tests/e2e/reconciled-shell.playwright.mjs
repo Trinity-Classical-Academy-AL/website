@@ -35,18 +35,16 @@ try {
    await setScroll(340);
    await link(`/admin/documents?doc=${seed.publicDoc}`);await checkScroll(340);
    await link('/admin/documents');await checkScroll(340);
-   await page.evaluate(async()=>{
-    const loaded=new Promise(resolve=>document.addEventListener('astro:page-load',()=>resolve(),{once:true}));
-    [...document.querySelectorAll('.ptabs a[href="/admin/documents?tab=forms"]')].find(node=>node.getClientRects().length).click();await loaded;
-   });await hydrated();await checkScroll(340);
+   // A filter on the same list (written and uploaded documents share it) keeps the scroll too.
+   await link('/admin/documents?category=Calendars');await checkScroll(340);
    await setScroll(470);
    await page.goBack();await page.waitForURL(base+'/admin/documents');await hydrated();await checkScroll(340);
-   await page.goForward();await page.waitForURL(/tab=forms/);await hydrated();await checkScroll(470);
+   await page.goForward();await page.waitForURL(/category=Calendars/);await hydrated();await checkScroll(470);
    await link('/admin/families');await checkScroll(0);
-   await page.goBack();await page.waitForURL(/tab=forms/);await hydrated();await checkScroll(470);
+   await page.goBack();await page.waitForURL(/category=Calendars/);await hydrated();await checkScroll(470);
    assert.ok(await page.evaluate(()=>window.reconcileSidebar===document.querySelector('[data-portal-sidebar]')));
-   // Files and Forms sit under the one Documents item (/staff/documents) in the sidebar.
-   assert.equal(await page.locator('.side .nav a[aria-current=page]').getAttribute('href'),'/staff/documents');
+   // Documents is one Admin tab (/admin/documents); Forms is its own.
+   assert.equal(await page.locator('.side .nav a[aria-current=page]').getAttribute('href'),'/admin/documents');
    // Live server search uses replace navigation and retains the mobile window too.
    await link('/admin/families');
    const search=page.locator('form.tools input[name=q]:visible');await search.fill('Ada');

@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { chromium } from 'playwright';
 import { db, defaultTourTime, listSeries, listTourSlotSummary, schoolYearOf } from '@tca/school';
 const base = process.env.PORTAL_E2E_URL || 'http://127.0.0.1:4323';
-const seed = JSON.parse(readFileSync('/tmp/tca-e2e-seed.json', 'utf8'));
+const seed = JSON.parse(readFileSync(process.env.PERF_SEED || '/tmp/tca-e2e-seed.json', 'utf8'));
 const rule = (await listSeries())[0], slot = (await listTourSlotSummary()).find(s => !s.seriesId);
 // Tours are calendar items now: a one-off time and one date of the weekly tour, each opened on its month.
 const [ruleDate] = await db()`select id, slot_date::text as date from tour_slots where series_id = ${rule.id} order by slot_date limit 1`;

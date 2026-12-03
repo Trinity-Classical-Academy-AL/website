@@ -50,7 +50,7 @@ async function switchArea(page, key) {
 const shot = async (page, name) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png`, fullPage: false }); };
 
 try {
-	// (a) Admin + Teacher: Admin › Documents stays Admin on the list and a document; Teacher's stays Teacher.
+	// (a) Admin + Teacher: Admin › Documents (one list) stays Admin on the list, a written document and old bookmarks; Teacher's stays Teacher.
 	{
 		const { context, page } = await open('headTeacher');
 		await visit(page, '/admin');
@@ -58,27 +58,46 @@ try {
 		const sidebar = await page.evaluate(() => { window.__side = document.querySelector('[data-portal-sidebar]'); return true; });
 		assert.ok(sidebar);
 		await click(page, page.locator('.side .nav:not(.nav-tools) a', { hasText: 'Documents' }));
-		assert.equal(path(page), '/staff/documents');
+		assert.equal(path(page), '/admin/documents');
 		await expectArea(page, 'admin', 'Admin › Documents');
-		assert.equal(await page.locator('.side .nav a[aria-current="page"]').getAttribute('href'), '/staff/documents');
+		assert.equal(await page.locator('.side .nav a[aria-current="page"]').getAttribute('href'), '/admin/documents');
 		// The sidebar is the same element: no area change, so transition:persist kept it.
 		assert.ok(await page.evaluate(() => window.__side === document.querySelector('[data-portal-sidebar]')), 'sidebar persisted within Admin');
 		await shot(page, 'admin-documents-1440');
+		// A written document opens its review workspace (shared with Teacher) and stays Admin, Documents still lit.
 		await click(page, page.locator(`.shell-d tr[data-href="/staff/documents/${seed.handbook}"]`));
 		assert.equal(path(page), `/staff/documents/${seed.handbook}`);
 		await expectArea(page, 'admin', 'Admin › Documents › handbook');
-		// Files and Forms tabs are Admin pages; back to Handbooks stays Admin.
-		await click(page, page.locator('.side .nav:not(.nav-tools) a', { hasText: 'Documents' }));
-		await click(page, page.locator('.shell-d .ptabs a[href="/admin/documents"]'));
-		await expectArea(page, 'admin', 'Admin › Documents › Files');
-		await click(page, page.locator('.shell-d .ptabs a[href="/staff/documents"]'));
-		await expectArea(page, 'admin', 'Files › Handbooks tab');
+		assert.equal(await page.locator('.side .nav a[aria-current="page"]').getAttribute('href'), '/admin/documents');
+		// Its back link returns to Admin's list.
+		await click(page, page.locator('.shell-d .ahead a.back'));
+		assert.equal(path(page), '/admin/documents');
+		await expectArea(page, 'admin', 'handbook › back');
+		// Forms is its own Admin tab.
+		await click(page, page.locator('.side .nav:not(.nav-tools) a', { hasText: 'Forms' }));
+		assert.equal(path(page), '/admin/forms');
+		await expectArea(page, 'admin', 'Admin › Forms');
+		assert.equal(await page.locator('.side .nav a[aria-current="page"]').getAttribute('href'), '/admin/forms');
+		// An old bookmark to a written document (and the old list) keeps Admin.
+		await visit(page, `/staff/documents/${seed.studentHandbook}`);
+		await expectArea(page, 'admin', 'bookmark /staff/documents/<slug> from Admin');
+		await visit(page, '/staff/documents');
+		assert.equal(path(page), '/admin/documents', 'the old list takes Admin to the one list');
+		await expectArea(page, 'admin', 'bookmark /staff/documents from Admin');
 		// Teacher › Documents stays Teacher.
 		await switchArea(page, 'staff');
 		await click(page, page.locator('.side .nav:not(.nav-tools) a', { hasText: 'Documents' }));
+		assert.equal(path(page), '/documents');
 		await expectArea(page, 'staff', 'Teacher › Documents');
+		// Review drafts: the review list and a document in it stay Teacher, with Documents lit.
+		await click(page, page.locator('.shell-d .ahead a', { hasText: 'Review drafts' }));
+		assert.equal(path(page), '/staff/documents');
+		await expectArea(page, 'staff', 'Teacher › Documents › Review drafts');
+		assert.equal(await page.locator('.side .nav a[aria-current="page"]').getAttribute('href'), '/documents');
 		await click(page, page.locator(`.shell-d tr[data-href="/staff/documents/${seed.handbook}"]`));
 		await expectArea(page, 'staff', 'Teacher › Documents › handbook');
+		await visit(page, `/staff/documents/${seed.studentHandbook}`);
+		await expectArea(page, 'staff', 'bookmark /staff/documents/<slug> from Teacher');
 		// A deep link with no hint (a fresh browser) falls back to the page's natural area.
 		await context.clearCookies({ name: 'portal_area' });
 		await visit(page, '/staff/documents');
@@ -88,7 +107,13 @@ try {
 	{
 		const { context, page } = await open('office');
 		await visit(page, '/staff/documents');
+		assert.equal(path(page), '/admin/documents');
 		await expectArea(page, 'admin', 'deep link, admin only');
+		await visit(page, `/staff/documents/${seed.studentHandbook}`);
+		await expectArea(page, 'admin', 'bookmark to a written document, admin only');
+		await visit(page, '/admin/documents?tab=forms');
+		assert.equal(path(page), '/admin/forms', 'old Forms tab link');
+		await expectArea(page, 'admin', 'old Forms tab link');
 		await context.close();
 	}
 
@@ -157,7 +182,7 @@ try {
 	}
 
 	// (c) The invariant: in every area a person has, clicking every tab keeps that area, with the tab highlighted.
-	for (const who of ['headTeacher', 'office', 'developer', 'ada', 'teacherParent', 'student', 'pat']) {
+	for (const who of ['headTeacher', 'office', 'developer', 'ada', 'teacherParent', 'teacher', 'student', 'pat']) {
 		const { context, page } = await open(who);
 		await visit(page, '/account');
 		const areas = await page.locator('.side .area-list a').count()
@@ -185,7 +210,7 @@ try {
 		const { context, page } = await open('headTeacher', { width: 390 });
 		await visit(page, '/staff/attendance');
 		await expectArea(page, 'staff', 'phone teacher');
-		for (const [key, href] of [['admin', '/staff/documents'], ['staff', '/staff/documents'], ['admin', '/admin/classes'], ['family', '/home']]) {
+		for (const [key, href] of [['admin', '/admin/documents'], ['staff', '/documents'], ['admin', '/admin/forms'], ['admin', '/admin/classes'], ['family', '/home']]) {
 			await page.locator('[data-mobile-toggle]').click();
 			await click(page, page.locator(`#mmenu a[data-area="${key}"][href="${href}"]`));
 			await expectArea(page, key, `phone menu ${key} ${href}`);

@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { chromium } from 'playwright';
 import { db, listSeries, listTourSlotSummary, listEvents, listStudents, listAdminForms, formTracker } from '@tca/school';
 const base = process.env.PORTAL_E2E_URL || 'http://127.0.0.1:4323';
-const seed = JSON.parse(readFileSync('/tmp/tca-e2e-seed.json', 'utf8'));
+const seed = JSON.parse(readFileSync(process.env.PERF_SEED || '/tmp/tca-e2e-seed.json', 'utf8'));
 const phase = process.env.R3_CAPTURE || 'after';
 const root = process.env.R3_SHOTS || '/home/bryant/work/tca/refactor-shots/r3';
 const rule = (await listSeries())[0], slot = (await listTourSlotSummary()).find(s => !s.seriesId);
@@ -24,7 +24,7 @@ const cases = [
  ['delete-series',`/admin/tours?rule=${rule.id}&confirm=${rule.id}`],
  ['requests','/admin/tours?tab=requests'], ['reply',`/admin/tours?tab=requests&reply=${seed.tourRequest}`], ['bookings','/admin/tours?tab=bookings'],
  ['events','/admin/events'], ['new-event','/admin/events?sheet=new'], ['edit-event',`/admin/events?event=${event.id}`], ['delete-event',`/admin/events?event=${event.id}&confirm=1`],
- ['documents','/admin/documents'], ['new-document','/admin/documents?sheet=upload'], ['edit-document',`/admin/documents?doc=${seed.publicDoc}`], ['delete-document',`/admin/documents?doc=${seed.publicDoc}&confirm=1`], ['forms','/admin/documents?tab=forms'], ['new-form','/admin/documents?tab=forms&sheet=form'],
+ ['documents','/admin/documents'], ['new-document','/admin/documents?sheet=upload'], ['edit-document',`/admin/documents?doc=${seed.publicDoc}`], ['delete-document',`/admin/documents?doc=${seed.publicDoc}&confirm=1`], ['forms','/admin/forms'], ['new-form','/admin/forms?sheet=form'],
  ['website','/admin/website'], ['announcements','/admin/website?tab=announcements'], ['new-announcement','/admin/website?tab=announcements&sheet=new'],
  ['families','/admin/families'], ['family',family], ['add-student',family+'?sheet=student'], ['edit-student',family+`?student=${student.id}`], ['add-guardian',family+'?sheet=guardian'],
  ['staff','/admin/people'], ['invite-staff','/admin/people?sheet=invite'], ['account','/account'], ['account-name','/account?dialog=name'], ['account-password','/account?dialog=password'], ['account-add','/account?dialog=add'],

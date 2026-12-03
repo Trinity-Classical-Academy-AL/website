@@ -8,7 +8,7 @@ import {randomUUID} from 'node:crypto';
 import {chromium} from 'playwright';
 import {db, addTourSlot, saveEvent, saveAnnouncement, guardianForms, listAdminForms, listStudents} from '@tca/school';
 const base=process.env.PORTAL_E2E_URL || 'http://127.0.0.1:4393';
-const seed=JSON.parse(readFileSync('/tmp/tca-e2e-seed.json','utf8'));
+const seed=JSON.parse(readFileSync(process.env.PERF_SEED || '/tmp/tca-e2e-seed.json','utf8'));
 const browser=await chromium.launch({executablePath:process.env.CHROME_PATH || undefined,args:['--no-sandbox']});
 const context=await browser.newContext();
 await context.addCookies([{name:'tca_family_session',value:seed.cookies.office,url:base}]);
@@ -76,11 +76,11 @@ try {
  // Prospects share the family page now.
  await probe(`/admin/families/${seed.pat.id}`,'form:has(textarea[name=note]) button',{action:'note'}, {note:'Transport note'});
  await probe(`/admin/families/${seed.pat.id}?enroll=1`,'.ssheet button.btn-p',{action:'mark-enrolled',family:seed.pat.id});
- await probe('/admin/documents?sheet=upload','button[name=publish][value=yes]',{publish:'yes'},{},seed.cookies.office,true);
+ await probe('/admin/documents?sheet=upload','button[name=publish][value=yes]',{publish:'yes'},{title:'Transport document'},seed.cookies.office,true);
  await probe(`/admin/documents?doc=${seed.publicDoc}&confirm=1`,'.dlg button',{action:'delete-doc',id:seed.publicDoc});
  // Forms need a title before they submit now.
- await probe('/admin/documents?tab=forms&sheet=form','button[name=publish][value=no]',{action:'form',publish:'no'},{title:'Transport form'});
- await probe('/admin/documents?tab=forms&sheet=form','button[name=publish][value=yes]',{action:'form',publish:'yes'},{title:'Transport form'});
+ await probe('/admin/forms?sheet=form','button[name=publish][value=no]',{action:'form',publish:'no'},{title:'Transport form'});
+ await probe('/admin/forms?sheet=form','button[name=publish][value=yes]',{action:'form',publish:'yes'},{title:'Transport form'});
  await probe(`/admin/forms/${form.id}?remind=1`,'.dlg button',{action:'remind'});
  await probe('/admin/people?sheet=add',primary,{action:'add'}, {email:'local-only@trinityclassical.academy'});
  await probe(`/g/forms/${assignment.id}`,'button[name=publish][value=no]',{publish:'no'},{},seed.cookies.ada);

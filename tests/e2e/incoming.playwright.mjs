@@ -4,7 +4,7 @@ import {readFileSync,mkdirSync} from 'node:fs';
 import {chromium} from 'playwright';
 import {db,dbReady} from '@tca/school';
 const base=process.env.PORTAL_E2E_URL || 'http://127.0.0.1:4441';
-const seed=JSON.parse(readFileSync('/tmp/tca-e2e-seed.json','utf8'));
+const seed=JSON.parse(readFileSync(process.env.PERF_SEED || '/tmp/tca-e2e-seed.json','utf8'));
 const browser=await chromium.launch({executablePath:process.env.CHROME_PATH,args:['--no-sandbox']});
 const ids=[];let contexts=[];
 const shot=async(page,name,width)=>{if(process.env.PB_SHOTS){mkdirSync(process.env.PB_SHOTS,{recursive:true});await page.screenshot({path:`${process.env.PB_SHOTS}/${name}-${width}.png`,fullPage:true,animations:'disabled'});}};

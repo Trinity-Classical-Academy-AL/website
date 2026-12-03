@@ -4,7 +4,7 @@ import { chromium } from 'playwright';
 import { createInquiry, db } from '@tca/school';
 
 const base=process.env.PORTAL_E2E_URL || 'http://127.0.0.1:4393';
-const seed=JSON.parse(readFileSync('/tmp/tca-e2e-seed.json','utf8'));
+const seed=JSON.parse(readFileSync(process.env.PERF_SEED || '/tmp/tca-e2e-seed.json','utf8'));
 const browser=await chromium.launch({executablePath:process.env.CHROME_PATH || undefined,args:['--no-sandbox']});
 const results=[];
 const errors=[];
@@ -120,12 +120,12 @@ try {
 
  // Full local lists filter without fetching, including empty results and clearing.
  const guardian=await session(seed.cookies.ada);
- // School documents are on the Library tab now.
- await guardian.page.goto(base+'/g/documents?tab=library');await guardian.page.waitForLoadState('networkidle');
- let localRequests=0;guardian.page.on('request',req=>{if(req.url().includes('/g/documents'))localRequests++});
+ // Documents are one page now: the family's own, then by category.
+ await guardian.page.goto(base+'/documents');await guardian.page.waitForLoadState('networkidle');
+ let localRequests=0;guardian.page.on('request',req=>{if(req.url().includes('/documents'))localRequests++});
  const localInput=guardian.page.locator('form.tools input[name=q]').filter({visible:true});
  const allRows=await guardian.page.locator('[data-search-row]:visible').count();assert.ok(allRows>=1);
- await localInput.fill('handbook');assert.equal(await guardian.page.locator('[data-search-row]:visible').count(),1);
+ await localInput.fill('report card');assert.equal(await guardian.page.locator('[data-search-row]:visible').count(),1);
  await localInput.fill('no-match-xyz');assert.equal(await guardian.page.locator('[data-search-row]:visible').count(),0);
  assert.equal(await guardian.page.locator('[data-search-empty]:visible').count(),1);
  await localInput.fill('');assert.equal(await guardian.page.locator('[data-search-row]:visible').count(),allRows);

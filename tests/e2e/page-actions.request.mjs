@@ -8,7 +8,7 @@ import { parseHTML } from 'linkedom';
 import { db, dbReady, guardianForms, listAdminForms, getBannerDocument, writeSetting, schoolYearOf } from '@tca/school';
 const base = process.env.PORTAL_E2E_URL || 'http://127.0.0.1:4441';
 assert.match(base, /^http:\/\/(127\.0\.0\.1|localhost):\d+$/);
-const seed = JSON.parse(readFileSync('/tmp/tca-e2e-seed.json', 'utf8'));
+const seed = JSON.parse(readFileSync(process.env.PERF_SEED || '/tmp/tca-e2e-seed.json', 'utf8'));
 await dbReady();
 const expired = 'That request expired. Try again.';
 const uuid = '[0-9a-f-]{36}';
@@ -64,6 +64,25 @@ test('events: plural validation copy, save toast and deletion with no toast', as
  assert.equal((await db()`select id from events where id=${id}`).length,0);
 });
 test('documents: validation, multipart save, saved toast, legacy delete-doc action', async () => {
+ // Save draft says so (it never said "published"), and the row is a draft.
+ {
+  const c=client(); const {csrf}=await c('/admin/documents?sheet=upload');
+  const data=new FormData(); for(const [k,v] of Object.entries({csrf,title:'R1 draft document',category:'Letters',audience:'everyone',publish:'no'})) data.set(k,v);
+  data.set('file',new File(['%PDF-1.4\n%%EOF'],'r1-draft.pdf',{type:'application/pdf'}));
+  const loc=await redirect(c,'/admin/documents',data,new RegExp(`^/admin/documents\\?drafted=${uuid}$`),'Draft saved.');
+  const id=new URL(loc,base).searchParams.get('drafted');
+  assert.equal((await db()`select status from school_documents where id=${id}`)[0].status,'draft');
+  await db()`delete from school_documents where id=${id}`;
+ }
+ // Write it here: a written draft opens in the editor; a missing title is a field error.
+ {
+  const c=client(); const {csrf}=await c('/admin/documents?sheet=write');
+  await rejected(c,'/admin/documents?sheet=write',{csrf,action:'new-document',title:'',audience:'families'},'Give the document a title.');
+  const loc=await redirect(c,'/admin/documents?sheet=write',{csrf,action:'new-document',title:'R1 written policy',audience:'staff'},/^\/staff\/documents\/r1-written-policy(-\d+)?\?edit=new#s-new$/);
+  const slug=new URL(loc,base).pathname.split('/').pop();
+  assert.equal((await db()`select audience from documents where slug=${slug}`)[0].audience,'staff');
+  await db()`delete from documents where slug=${slug}`;
+ }
  const c=client(); const {csrf}=await c('/admin/documents?sheet=upload');
  await rejected(c,'/admin/documents?sheet=upload',{title:'ignored'});
  await rejected(c,'/admin/documents?sheet=upload',{csrf},'Add a title.');

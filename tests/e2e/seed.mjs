@@ -4,7 +4,7 @@ import { writeFileSync } from 'node:fs';
 process.env.ADMISSIONS_STORE = 'file';
 process.env.FAMILY_SESSION_SECRET ||= 'ci-family-secret';
 
-const { db, dbReady, hashPassword, issueFamilySession, saveSchoolDocument, saveSchoolForm, addTourSlot, schoolYearOf, createDoc } = await import('@tca/school');
+const { db, dbReady, hashPassword, issueFamilySession, saveSchoolDocument, saveSchoolForm, addTourSlot, schoolYearOf, createDoc, saveDocSection, publishDocVersion } = await import('@tca/school');
 await dbReady();
 
 const stamp = Date.now();
@@ -20,6 +20,8 @@ const developer = { id: randomUUID(), email: `dev-${stamp}@trinityclassical.acad
 const headTeacher = { id: randomUUID(), email: `head-${stamp}@trinityclassical.academy`, name: 'Hal Reyes' };
 const teacherParent = { id: randomUUID(), email: `tp-${stamp}@example.com`, name: 'Tess Park' };
 const kid = { id: randomUUID(), email: `kid-${stamp}@example.com`, name: 'Kim Vale', studentEmail: `kim-${stamp}@example.com` };
+// Documents: a teacher with no children (reads Families and staff and Staff only documents, never a family's files).
+const teacher = { id: randomUUID(), email: `teacher-${stamp}@trinityclassical.academy`, name: 'Tom Hart' };
 
 async function family(row, roles, passwordHash = '') {
 	await db()`insert into families (id, name, email, phone, password_hash, roles) values (${row.id}, ${row.name}, ${row.email}, ${''}, ${passwordHash}, ${roles})`;
@@ -37,6 +39,7 @@ await family(developer, ['developer']);
 await family(headTeacher, ['staff', 'admin']);
 await family(teacherParent, ['guardian', 'staff']);
 await family(kid, ['guardian']);
+await family(teacher, ['staff']);
 const adaStudent = randomUUID();
 const beaStudent = randomUUID();
 const tessStudent = randomUUID();
@@ -85,6 +88,25 @@ if (!form.ok) throw new Error(form.error);
 // A handbook draft in review (Documents › Handbooks & policies), shared by Teacher and Admin.
 const handbook = await createDoc({ title: `Staff handbook ${stamp}`, description: '', audience: 'staff', by: office.email });
 if (!handbook.ok) throw new Error(handbook.error);
+// Documents in every shape the one list and the reading page show: a published written handbook for
+// families and staff (the old bookmark /staff/documents/<slug>), a published staff-only policy, a
+// calendar for everyone, a 3rd grade supply list (Ada's grade) and an unpublished letter.
+async function published(title, audience) {
+	const doc = await createDoc({ title, description: '', audience, by: office.email });
+	if (!doc.ok) throw new Error(doc.error);
+	const section = await saveDocSection({ versionId: doc.versionId, title: 'Welcome', body: `${title}: the first section.`, by: office.email });
+	if (!section.ok) throw new Error(section.error);
+	const live = await publishDocVersion(doc.versionId, office.email);
+	if (!live.ok) throw new Error(live.error);
+	return doc;
+}
+const studentHandbook = await published(`Student handbook ${stamp}`, 'families');
+const staffPolicy = await published(`Staff conduct policy ${stamp}`, 'staff');
+const fileDoc = (title, category, audience, grade, publish) => saveSchoolDocument({ title, category, audience, grade, familyId: '', publish, email: false, file: { bytes: pdf, name: `${title}.pdf`, contentType: 'application/pdf' } });
+const calendarDoc = await fileDoc(`Spring calendar ${stamp}`, 'Calendars', 'everyone', '', true);
+const supplyDoc = await fileDoc(`3rd grade supplies ${stamp}`, 'Supply lists', 'grade', '3', true);
+const draftDoc = await fileDoc(`Draft letter ${stamp}`, 'Forms and info', 'everyone', '', false);
+for (const item of [calendarDoc, supplyDoc, draftDoc]) if (!item.ok) throw new Error(item.error);
 
 // Local fixtures: tour reads no longer create dates at runtime.
 const tourSlot = await addTourSlot({ date: '2028-05-21', start: '10:00', end: '11:00', capacity: 12, capacityUnit: 'people', published: true });
@@ -116,6 +138,12 @@ const seed = {
 	headTeacher,
 	teacherParent,
 	handbook: handbook.slug,
+	teacher,
+	studentHandbook: studentHandbook.slug,
+	staffPolicy: staffPolicy.slug,
+	calendarDoc: calendarDoc.id,
+	supplyDoc: supplyDoc.id,
+	draftDoc: draftDoc.id,
 	kid,
 	tourRequest,
 	pat,
@@ -133,9 +161,11 @@ const seed = {
 		headTeacher: issueFamilySession(headTeacher.id, headTeacher.email),
 		teacherParent: issueFamilySession(teacherParent.id, teacherParent.email),
 		student: issueFamilySession(kid.id, kid.studentEmail),
+		teacher: issueFamilySession(teacher.id, teacher.email),
 	},
 };
 // A school always has this year's terms; making them here keeps one-time setup out of the page query budgets.
 await (await import('@tca/school')).listTerms();
-writeFileSync('/tmp/tca-e2e-seed.json', JSON.stringify(seed));
+// PERF_SEED: where to write it (every e2e script reads the same variable), so parallel local runs don't collide.
+writeFileSync(process.env.PERF_SEED || '/tmp/tca-e2e-seed.json', JSON.stringify(seed));
 console.log('seeded', ada.email, bea.email);

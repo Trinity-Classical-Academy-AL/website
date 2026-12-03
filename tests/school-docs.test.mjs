@@ -188,8 +188,14 @@ test('only admins change documents; staff comment; families read published famil
 	assert.match(middleware, /path === '\/staff' \|\| path\.startsWith\('\/staff\/'\)\) && !context\.locals\.roles\.includes\('staff'\) && !context\.locals\.roles\.includes\('admin'\)/, '/staff/documents is staff and admins only');
 	const reader = read('portal/src/pages/documents/[slug].astro');
 	assert.match(reader, /publishedDoc\(/);
-	assert.match(reader, /found\.doc\.audience === 'staff' && !staff\)\) return new Response\(null, \{ status: 404 \}\)/, 'staff documents are hidden from families');
+	assert.match(reader, /!canSee\(\{ kind: 'page', audience: found\.doc\.audience \}, \{ id: family\.id, roles \}\)\) return new Response\(null, \{ status: 404 \}\)/, 'the shared rule hides staff documents from families and family documents from prospects');
 	assert.doesNotMatch(reader, /docThreads|docVersions|CommentRail/, 'readers never load drafts or comments');
-	assert.match(read('portal/src/pages/documents/index.astro'), /listPublishedDocs\(\['families'\]\)/);
+	// The reading list loads both audiences and keeps only what the shared rule allows.
+	const list2 = read('portal/src/lib/pages/reading-list.ts');
+	assert.match(list2, /listPublishedDocs\(\['families', 'staff'\]\)/);
+	assert.match(list2, /inReadingList\(\{ kind: 'page', audience: doc\.audience \}, viewer\)/);
+	// Admin › Documents creates written documents too, admins only (the /admin middleware gate).
+	assert.match(read('portal/src/lib/pages/documents.ts'), /'new-document': async \(form\) => \{\n\t\t\tconst outcome = await createDoc\(/);
+	assert.match(middleware, /if \(path\.startsWith\('\/admin'\) && !adminSession\) return context\.redirect\('\/no-access'\)/);
 	assert.doesNotMatch(read('packages/school/src/school-docs.ts'), /sendEmail|sendTemplate|notifyStaff/, 'nothing in documents sends email');
 });

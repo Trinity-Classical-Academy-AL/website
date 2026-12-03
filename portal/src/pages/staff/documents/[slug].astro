@@ -9,6 +9,7 @@ import DocText from '../../../components/pages/docs/DocText.astro';
 import CommentRail from '../../../components/pages/docs/CommentRail.astro';
 import { formatChicago, versionName } from '@tca/school';
 import { loadDocReview } from '../../../lib/pages/doc-review.ts';
+import { AREA_COOKIE, documentsHome } from '../../../lib/nav.ts';
 
 /**
  * One document's review workspace: the version as continuous text with comments in a
@@ -21,6 +22,8 @@ if (!family) return Astro.redirect('/');
 const page = await loadDocReview(Astro, family);
 if (page instanceof Response) return page;
 const { csrf, admin, editable, doc, versions, version, draft, published, sections, threads, counts, filter, changes, removed, href, edit, editingSection, confirm, toast, error, active, focus, labeling } = page;
+// Back to the list of the area they're in: Admin's one list, or Teacher's review list.
+const home = documentsHome((Astro.locals.roles ?? family.roles) as string[], Astro.cookies.get(AREA_COOKIE)?.value);
 const STATUS = { draft: 'Draft', published: 'Published', archived: 'Archived' } as const;
 // One line about the open version: number, when, where it came from; the optional label after.
 const source = version?.createdFromId ? versions.find((item) => item.id === version.createdFromId) : null;
@@ -29,7 +32,7 @@ const when = !version ? '' : version.status === 'draft' ? `Started ${formatChica
 <PortalLayout title={`${doc.title} — TCA Portal`} current="/staff/documents" roles={family.roles} name={family.name} email={family.email}>
 	{toast && <Toast>{toast}</Toast>}
 	<PageHeader>
-		<div><a class="back" href="/staff/documents">Documents</a><h1>{doc.title}</h1></div>
+		<div><a class="back" href={home}>Documents</a><h1>{doc.title}</h1></div>
 		<Fragment slot="actions">
 			{editable && <a class="btn btn-g btn-sm" href={href({ confirm: 'delete-draft' })}>Delete draft</a>}
 			{version?.status === 'published' && <a class="btn btn-s btn-sm" href={`/documents/${doc.slug}`}>Reader view</a>}
@@ -74,7 +77,7 @@ const when = !version ? '' : version.status === 'draft' ? `Started ${formatChica
 	{editable && version && (
 		<ConfirmDialog slot="overlay" overlay={{ hidden: confirm !== 'publish' }} dialog={{ class: 'dlg sd-dlg', role: 'alertdialog' }} openUrl={href({ confirm: 'publish' })} closeUrl={href()}>
 			<h2 class="h2">Publish {versionName(version)} of {doc.title}?</h2>
-			<p class="soft">{doc.audience === 'staff' ? 'Staff' : 'Families'} see it right away{published ? ` and ${versionName(published)} is archived` : ''}. No one is emailed.</p>
+			<p class="soft">{doc.audience === 'staff' ? 'Staff' : 'Families and staff'} see it right away{published ? ` and ${versionName(published)} is archived` : ''}. No one is emailed.</p>
 			{counts.open > 0 && <p class="soft">{counts.open} {counts.open === 1 ? 'comment is' : 'comments are'} still open.</p>}
 			<form method="post">
 				<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="publish" /><input type="hidden" name="version" value={version.id} />

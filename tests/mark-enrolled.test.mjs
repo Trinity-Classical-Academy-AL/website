@@ -67,7 +67,7 @@ test('mark enrolled: a Vaughan-shaped prospect family moves to Enrolled with no 
 		const inquiry = { id: randomUUID(), email, name: 'Charlie Vaughan', phone: '', message: '', source: 'formaloo_interview', contactType: 'interview', externalSource: 'formaloo', status: 'contacted', details: {}, createdAt: new Date(stamp - 86400000).toISOString(), priorYear: true, alreadyFamily: true, contactedAt: null, contactedBy: null };
 		const directoryRow = async () => buildDirectory(await listFamilyAccounts(), [inquiry], [], Date.now(), await listApplications()).find((row) => row.account?.id === family);
 
-		// Before: stuck in Prospects (Applied), only an "Already a family" badge.
+		// Before: stuck in Prospects (Applied). already_family stays on the data (digest suppression); no badge shows for it.
 		const before = await directoryRow();
 		assert.equal(before.stage, 'applied');
 		assert.equal(before.alreadyFamily, true);
@@ -232,4 +232,16 @@ test('mark enrolled: wired into the Families sheet and family page with CSRF and
 	assert.match(sheet, /name="csrf"/);
 	assert.match(sheet, /No email is sent to the family\./);
 	assert.match(read('portal/src/components/pages/families/FamilySheet.astro'), /Mark as enrolled/);
+});
+
+test('no "Already a family" badge in the UI; the Stage row wraps instead of clipping', async () => {
+	const { readFileSync } = await import('node:fs');
+	const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+	for (const path of ['portal/src/components/pages/families/FamilySheet.astro', 'portal/src/components/pages/families/FamilyTable.astro', 'portal/src/pages/admin/applications.astro', 'portal/src/pages/admin/families/[id].astro']) {
+		assert.doesNotMatch(read(path), /Already a family/i, path);
+	}
+	const sheet = read('portal/src/components/pages/families/FamilySheet.astro');
+	assert.match(sheet, /<dt>Stage<\/dt><dd class="kv-flow">/);
+	assert.match(sheet, /canEnroll && <a [^>]*>Mark as enrolled<\/a>/);
+	assert.match(read('portal/public/css/portal.css'), /\.kv dd\.kv-flow\{[^}]*flex-wrap:wrap/);
 });

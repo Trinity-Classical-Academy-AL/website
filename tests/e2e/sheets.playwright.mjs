@@ -220,12 +220,14 @@ try {
  // A family already at the school sits in Prospects (the Vaughans' case): Mark as enrolled from their sheet moves them to Enrolled, no email.
  {
   const year=schoolYearOf();
-  const fam={id:randomUUID(),email:`vaughan-${Date.now()}@example.com`,name:'Casey Vaughan-E2E'}, older=randomUUID(), younger=randomUUID(), app=randomUUID();
+  const fam={id:randomUUID(),email:`vaughan-${Date.now()}@example.com`,name:'Casey Vaughan-E2E'}, older=randomUUID(), younger=randomUUID(), app=randomUUID(), inquiry=randomUUID();
   await db()`insert into families (id, name, email, phone, password_hash, roles) values (${fam.id}, ${fam.name}, ${fam.email}, '', '', ${['prospect']})`;
   await db()`insert into family_emails (id, family_id, email, is_primary, roles) values (${randomUUID()}, ${fam.id}, ${fam.email}, true, ${[]})`;
   await db()`insert into children (id, family_id, kind, name, grade, school_year, position) values (${older}, ${fam.id}, 'prospective', 'Avery Vaughan-E2E', 'Rising 6th', ${year}, 0), (${younger}, ${fam.id}, 'prospective', 'Blake Vaughan-E2E', 'Rising 2nd', ${year}, 1)`;
   await db()`insert into applications (id, family_id, email, name, school_year, status, status_by_staff, students, source) values (${app}, ${fam.id}, ${fam.email}, ${fam.name}, ${year}, 'accepted', true,
    ${db().json([{name:'Avery Vaughan-E2E',grade:'Rising 6th',currentSchool:'',childId:older,schoolYear:year},{name:'Blake Vaughan-E2E',grade:'Rising 2nd',currentSchool:'',childId:younger,schoolYear:year}])}, 'formaloo')`;
+  // Formaloo said "Family in ClassReach": the inquiry keeps already_family (digest suppression), but no badge shows.
+  await db()`insert into inquiries (id, name, email, contact_type, source, status, created_at, prior_year, already_family) values (${inquiry}, ${fam.name}, ${fam.email}, 'interview', 'formaloo_interview', 'contacted', ${new Date(Date.now()-86400000).toISOString()}, true, true)`;
   const context=await browser.newContext({viewport:{width:1440,height:1000}});
   try {
    await context.route('**/*',route=>new URL(route.request().url()).origin===base?route.continue():route.abort());
@@ -237,6 +239,11 @@ try {
    assert.equal(await page.locator('main tr').filter({hasText:fam.name,visible:true}).count(),1,'listed under Prospects');
    // The accepted step's main button is Mark as enrolled now (Resend the link is the email one).
    await sheet().locator('.next-step').getByRole('link',{name:'Mark as enrolled',exact:true}).waitFor();
+   assert.equal(await page.getByText('Already a family').count(),0,'no Already a family badge in the list or sheet');
+   // The Stage row wraps its badges and button instead of clipping them at the sheet edge.
+   const stageRow=sheet().locator('dd.kv-flow');
+   await stageRow.getByRole('link',{name:'Mark as enrolled',exact:true}).waitFor();
+   assert.ok(await stageRow.evaluate(dd=>{const box=dd.getBoundingClientRect();return dd.scrollWidth<=dd.clientWidth+1&&[...dd.children].every(child=>child.getBoundingClientRect().right<=box.right+1);}),'Stage row fits the sheet');
    await sheet().locator('dd').getByRole('link',{name:'Mark as enrolled',exact:true}).click();
    await page.waitForURL(url=>url.searchParams.get('enroll')==='1'&&url.searchParams.get('family')===fam.id);
    await sheet().getByText('No email is sent to the family.',{exact:true}).waitFor();
@@ -258,6 +265,7 @@ try {
   } finally {
    await context.close();
    await db()`delete from applications where id=${app}`;
+   await db()`delete from inquiries where id=${inquiry}`;
    await db()`delete from families where id=${fam.id}`;
   }
  }

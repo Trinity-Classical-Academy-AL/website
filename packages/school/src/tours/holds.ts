@@ -42,7 +42,7 @@ export async function saveSlotBooking(input: {
 		const where = [saved.slot.location || CAMPUS, saved.slot.meetingUrl && `Join online: ${saved.slot.meetingUrl}`].filter(Boolean).join('\n');
 		if (interview) await sendTemplate('interview.booked', inbox, { name, when: open.when, campus: where, link: `${portalOrigin()}/applications` });
 		else await sendTemplate('tour.booked', inbox, { name, when: open.when, people: `${headCount} ${headCount === 1 ? 'person' : 'people'}`, campus: where, link: `${portalOrigin()}/tour` });
-		await notifyStaff(`${name} booked ${interview ? 'an interview' : 'a tour'} (${open.when})`, `${name} (${input.email}${phone ? `, ${phone}` : ''}) booked ${open.when}.${grades.length ? `\nGrades: ${grades.join(', ')}` : ''}${note ? `\nNote: ${note}` : ''}`, { except: [inbox, input.email] });
+		await notifyStaff(`${name} booked ${interview ? 'an interview' : 'a tour'} (${open.when})`, `${name} (${input.email}${phone ? `, ${phone}` : ''}) booked ${open.when}.${grades.length ? `\nGrades: ${grades.join(', ')}` : ''}${note ? `\nNote: ${note}` : ''}`, { kind: interview ? 'staff.interview-booked' : 'staff.tour-booked', except: [inbox, input.email] });
 	}
 	return { ok: true };
 }
@@ -60,7 +60,7 @@ export async function cancelTourHold(id: string, familyId: string): Promise<bool
 	const interview = row.slot_type === 'interview';
 	const what = interview ? 'interview' : 'tour';
 	const inbox = await routeEmail(familyId, 'tours', String(row.email));
-	await notifyStaff(`${row.family_name} cancelled their ${what}${when ? ` (${when})` : ''}`, `${row.family_name} (${row.email}) cancelled ${when || `their ${what} request`}.`, { except: [inbox, String(row.email)] });
+	await notifyStaff(`${row.family_name} cancelled their ${what}${when ? ` (${when})` : ''}`, `${row.family_name} (${row.email}) cancelled ${when || `their ${what} request`}.`, { kind: 'staff.booking-cancelled', except: [inbox, String(row.email)] });
 	if (interview) await sendTemplate('interview.cancelled', inbox, { name: String(row.family_name), when: when ? `on ${when}` : '', link: `${portalOrigin()}/applications` });
 	else await sendTemplate('tour.cancelled', inbox, { name: String(row.family_name), when: when ? `for ${when}` : '', link: `${portalOrigin()}/tour` });
 	return true;

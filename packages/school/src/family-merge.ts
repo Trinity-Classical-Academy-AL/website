@@ -93,7 +93,7 @@ export async function requestToJoin(fromFamilyId: string, emailInput: string): P
 	const created = await createRequest(fromFamilyId, toFamilyId, 'from', email);
 	if (created) {
 		const from = await familyLabel(fromFamilyId);
-		await notify(toFamilyId, `${from.name || from.email} asked to join your family on the TCA portal`,
+		await notify(toFamilyId, 'family.join-asked', `${from.name || from.email} asked to join your family on the TCA portal`,
 			`${from.name || 'Someone'} (${from.email}) asked to join your family on the Trinity Classical Academy portal.\n\nIf this is someone in your household, sign in to approve. Their emails, children and tour requests will join your family, and you'll both see the same information.\n\nReview the request: ${portalOrigin()}/account#family\n\nIf you don't know them, decline it or ignore this email. It expires in ${REQUEST_DAYS} days.`);
 	}
 	return { ok: true };
@@ -111,7 +111,7 @@ export async function inviteToFamily(toFamilyId: string, emailInput: string): Pr
 	const created = await createRequest(fromFamilyId, toFamilyId, 'to', email);
 	if (created) {
 		const to = await familyLabel(toFamilyId);
-		await notify(fromFamilyId, `${to.name || to.email} invited you to join their family on the TCA portal`,
+		await notify(fromFamilyId, 'family.join-invited', `${to.name || to.email} invited you to join their family on the TCA portal`,
 			`${to.name || 'Someone'} (${to.email}) invited you to join their family on the Trinity Classical Academy portal.\n\nIf you're in the same household, sign in to accept. Your emails, children and tour requests will move into their family, and you'll both see the same information. You keep signing in with your own email.\n\nReview the invitation: ${portalOrigin()}/account#family\n\nIt expires in ${REQUEST_DAYS} days.`);
 	}
 	return { ok: true };
@@ -127,8 +127,8 @@ async function createRequest(fromFamilyId: string, toFamilyId: string, initiated
 	return !!rows[0];
 }
 
-async function notify(familyId: string, subject: string, text: string) {
-	for (const to of await familyEmails(familyId)) await sendEmail({ to, subject, text });
+async function notify(familyId: string, kind: 'family.join-asked' | 'family.join-invited', subject: string, text: string) {
+	for (const to of await familyEmails(familyId)) await sendEmail({ to, subject, text, template: kind });
 }
 
 function mapRequest(row: Record<string, unknown>): JoinRequest {
@@ -199,7 +199,7 @@ export async function mergeFamilies(input: { fromFamilyId: string; toFamilyId: s
 	if (source.merged_into_id || target.merged_into_id) return { ok: false, error: 'One of these families was already merged.' };
 	if (!input.staff && source.students > 0 && target.students > 0) {
 		await notifyStaff('Two enrolled families asked to combine',
-			`${source.name || source.email} (${source.email}) and ${target.name || target.email} (${target.email}) asked to combine their families, and both have students. Review both on the Families page and merge them from the family page if they belong together.\n\n${portalOrigin()}/admin/families/${to}`);
+			`${source.name || source.email} (${source.email}) and ${target.name || target.email} (${target.email}) asked to combine their families, and both have students. Review both on the Families page and merge them from the family page if they belong together.\n\n${portalOrigin()}/admin/families/${to}`, { kind: 'staff.families-combine' });
 		return { ok: false, error: 'Both families have enrolled students, so the school office needs to combine them. We’ve let them know.' };
 	}
 	// Both sides need people first so each email keeps its person when it moves.

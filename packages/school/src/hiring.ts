@@ -99,7 +99,7 @@ export async function createTeacherApplication(input: {
 	await log(id, input.by || 'applicant', 'stage', input.by ? `Moved from a family inquiry by ${input.by}` : 'Applied');
 	if (input.quiet) return { ok: true, id };
 	await sendTemplate('hiring.received', email, { name: name.split(' ')[0] });
-	await notifyStaff(`Teacher application from ${name}`, `${name} (${email}) applied to teach${input.position ? `: ${clip(input.position, 200)}` : ''}.\n\nReview: ${portalOrigin()}/admin/hiring?app=${id}`);
+	await notifyStaff(`Teacher application from ${name}`, `${name} (${email}) applied to teach${input.position ? `: ${clip(input.position, 200)}` : ''}.\n\nReview: ${portalOrigin()}/admin/hiring?app=${id}`, { kind: 'staff.hiring-applied' });
 	return { ok: true, id };
 }
 
@@ -229,7 +229,7 @@ export async function teacherFormSubmitted(applicantId: string): Promise<void> {
 	if (!row) return;
 	await db()`update teacher_applicants set updated_at = now() where id = ${applicantId}`;
 	await log(applicantId, 'applicant', 'note', 'Submitted the full application');
-	await notifyStaff(`${row.name} submitted their full application`, `Review: ${portalOrigin()}/admin/hiring?app=${applicantId}`);
+	await notifyStaff(`${row.name} submitted their full application`, `Review: ${portalOrigin()}/admin/hiring?app=${applicantId}`, { kind: 'staff.hiring-full-application' });
 }
 
 export type MyTeacherApplication = TeacherApplicant & {
@@ -288,6 +288,6 @@ export async function withdrawMyApplication(applicantId: string, familyId: strin
 		where id = ${applicantId} and family_id = ${familyId} and status not in ('hired', 'declined', 'withdrawn') returning name`;
 	if (!row) return { ok: false, error: 'That application is already closed.' };
 	await log(applicantId, by, 'stage', 'Withdrew (by the candidate)');
-	await notifyStaff(`${row.name} withdrew their teaching application`, `${portalOrigin()}/admin/hiring?app=${applicantId}&closed=1`);
+	await notifyStaff(`${row.name} withdrew their teaching application`, `${portalOrigin()}/admin/hiring?app=${applicantId}&closed=1`, { kind: 'staff.hiring-withdrew' });
 	return { ok: true };
 }

@@ -8,17 +8,24 @@ import { feedActor, type FeedItem } from '../../../lib/pages/families.ts';
  * Staff notes lead with their text, then one muted line (who · date · Edit · Delete).
  * System events (contacted, emailed, imported…) are a single muted line, plus their
  * text only when it says something the label doesn't.
- * Staff notes the viewer may change get quiet Edit / Delete links (note-edit, note-delete).
+ * Staff notes the viewer may change get pencil / trash icon buttons (note-edit, note-delete),
+ * hidden until hover or focus on a fine pointer and always shown on touch.
+ * TEMPORARY (mockups for review): `?feedui=a|b|c` picks how a note is set off from events —
+ * a: left rule, b: soft tint, c: author initial. Default a. Remove the switch once one is picked.
  */
 interface Props { items: FeedItem[]; csrf: string; by: string; familyId?: string; inquiryId?: string }
 const { items, csrf, by, familyId, inquiryId } = Astro.props;
+const asked = Astro.url.searchParams.get('feedui');
+const ui = asked === 'b' || asked === 'c' ? asked : 'a';
+const initial = (who: string) => (who.trim()[0] ?? '·').toUpperCase();
 ---
-<ul class="feed" data-note-feed>{items.map((item) => {
+<ul class="feed" data-note-feed data-feedui={ui}>{items.map((item) => {
 	const meta = <>{item.who && <><span title={item.by}>{item.who}</span> · </>}{incomingDate(item.at)}{item.editedAt && <span title={`Edited ${incomingDate(item.editedAt)}`}> · edited</span>}</>;
 	return item.kind === 'note' ? <li class="feed-n" data-row={`note-${item.id}`}>
+	{ui === 'c' && <span class="feed-av" aria-hidden="true" title={item.by}>{initial(item.who)}</span>}
 	<p class="feed-t">{item.note}</p>
 	<div class="feed-m"><span>{meta}</span>{item.canChange && <>
-		<details class="feed-edit"><summary>Edit</summary>
+		<details class="feed-edit feed-act"><summary aria-label="Edit" title="Edit"><svg class="feed-i" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M11.1 2.6a1.5 1.5 0 0 1 2.1 0l.2.2a1.5 1.5 0 0 1 0 2.1L6 12.3l-3 .7.7-3z"/></svg><span class="feed-x">Cancel</span></summary>
 			<form class="sh-note-f" method="post" data-enhance data-success="Note saved.">
 				<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="note-edit" />
 				<input type="hidden" name="id" value={item.id} /><input type="hidden" name="source" value={item.source} /><input type="hidden" name="parent" value={item.parent} />
@@ -26,10 +33,10 @@ const { items, csrf, by, familyId, inquiryId } = Astro.props;
 				<button class="btn btn-s btn-sm">Save note</button>
 			</form>
 		</details>
-		<form method="post" data-enhance data-optimistic="remove" data-success="Note deleted.">
+		<form class="feed-act" method="post" data-enhance data-optimistic="remove" data-success="Note deleted.">
 			<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="note-delete" />
 			<input type="hidden" name="id" value={item.id} /><input type="hidden" name="source" value={item.source} /><input type="hidden" name="parent" value={item.parent} />
-			<button class="feed-del" data-confirm="Delete this note? It can’t be undone." data-confirm-yes="Delete note" data-confirm-danger>Delete</button>
+			<button class="feed-del" data-confirm="Delete this note? It can’t be undone." data-confirm-yes="Delete note" data-confirm-danger aria-label="Delete" title="Delete"><svg class="feed-i" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2.5 4.5h11M6.5 4.5V3h3v1.5M4 4.5l.7 8.5h6.6l.7-8.5M6.8 7v4M9.2 7v4"/></svg></button>
 		</form>
 	</>}</div>
 </li> : <li class="feed-e" data-row={`note-${item.id}`}>

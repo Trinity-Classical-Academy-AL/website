@@ -1009,11 +1009,40 @@ form.chips[data-incoming-filters] .chip{flex:none;white-space:nowrap}
 .sh-note-f{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-top:4px}
 .sh-note-f textarea{width:100%;min-height:84px}
 .feed-m form{margin:0}
-.feed-edit>summary,.feed-del{list-style:none;cursor:pointer;color:var(--mute);background:none;border:0;padding:0;font:inherit}
+/* Edit / Delete: two small icon buttons at the end of a note's meta line. */
+.feed-edit{margin-left:auto}
+.feed-edit>summary,.feed-del{list-style:none;cursor:pointer;color:var(--mute);background:none;border:0;padding:0;font:inherit;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;margin:-4px 0;border-radius:var(--r-sm)}
+.feed-edit:not([open])+.feed-act{margin-left:-8px}
 .feed-edit>summary::-webkit-details-marker{display:none}
-.feed-edit>summary:hover,.feed-del:hover{color:var(--ink);text-decoration:underline}
-.feed-edit[open]{order:2;flex-basis:100%;color:var(--ink);font-size:14px}
-.feed-edit[open]>summary{margin-bottom:6px}
+.feed-edit>summary:hover,.feed-del:hover{color:var(--ink);background:var(--info-tint)}
+.feed-edit>summary:focus-visible,.feed-del:focus-visible{outline:2px solid var(--forest);outline-offset:1px}
+.feed-i{fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
+.feed-x{display:none}
+.feed-m{align-items:center}
+.feed-edit[open]{order:2;flex-basis:100%;margin-left:0;color:var(--ink);font-size:14px;display:flex;flex-direction:column-reverse;align-items:flex-start;gap:4px}
+.feed-edit[open]>summary{width:auto;height:auto;margin:0;font-size:13px;padding:2px 0}
+.feed-edit[open]>summary:hover{background:none;text-decoration:underline}
+.feed-edit[open] .feed-i{display:none}
+.feed-edit[open] .feed-x{display:inline}
+.feed-edit[open]>form{align-self:stretch}
+.feed-edit[open]~.feed-act{margin-left:auto}
+/* Mouse users see the icons on hover; keyboard focus and touch always reach them. */
+@media (hover:hover) and (pointer:fine){
+  .feed-act{opacity:0;transition:opacity .12s}
+  .feed-n:hover .feed-act,.feed-n:focus-within .feed-act,.feed-edit[open]{opacity:1}
+}
+/* TEMPORARY review options (?feedui=a|b|c). A note reads as written content, not a label:
+   the text steps up to 15px ink, its meta drops to 12.5px, and each option sets the note off. */
+.feed-n .feed-t{font-size:15px;line-height:1.45}
+.feed-n .feed-m{font-size:12.5px}
+/* a: a thin left rule */
+.feed[data-feedui="a"] .feed-n{border-left:2px solid var(--line-strong);padding:1px 0 1px 10px}
+/* b: a soft tinted block; negative inline margin keeps the text aligned with events */
+.feed[data-feedui="b"] .feed-n{background:var(--info-tint);border-radius:var(--r-md);padding:6px 10px 4px;margin:0 -10px}
+/* c: the author's initial beside the note */
+.feed[data-feedui="c"] .feed-n{display:grid;grid-template-columns:22px minmax(0,1fr);column-gap:8px;row-gap:1px}
+.feed[data-feedui="c"] .feed-n>*{grid-column:2}
+.feed[data-feedui="c"] .feed-av{grid-column:1;grid-row:1 / span 2;width:22px;height:22px;margin-top:1px;border-radius:50%;background:var(--info-tint);border:1px solid var(--line);color:var(--soft);font-size:11px;font-weight:500;display:flex;align-items:center;justify-content:center}
 /* sheet title with an inline "open full page" icon */
 .sh-tt-row{display:flex;align-items:center;gap:8px;min-width:0}
 .sh-tt-row .h2{min-width:0}

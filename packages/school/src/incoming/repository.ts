@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { db, dbReady, type Sql } from '../db.ts';
+import { mayChangeNote, type NoteActor } from '../note-access.ts';
 import { incomingWritesAllowed, contactType, object, type IncomingInput, type IncomingRow, type IncomingActivity, type IncomingEnv } from './model.ts';
 
 type WriteOptions = { env?: IncomingEnv };
@@ -17,7 +18,7 @@ export async function queryIncoming(sql: Sql = db()): Promise<IncomingRow[]> {
 export async function listIncoming(): Promise<IncomingRow[]> { await dbReady(); return queryIncoming(); }
 export async function incomingActivity(id: string): Promise<IncomingActivity[]> {
  await dbReady();
- return (await db()`select * from inquiry_activity where inquiry_id=${id} order by at desc, id`).map(row => ({id:row.id,at:iso(row.at),by:row.by || '',kind:row.kind,note:row.note || ''}));
+ return (await db()`select * from inquiry_activity where inquiry_id=${id} order by at desc, id`).map(row => ({id:row.id,at:iso(row.at),by:row.by || '',kind:row.kind,note:row.note || '',editedAt:row.edited_at ? iso(row.edited_at) : null}));
 }
 async function isFamily(sql: Sql, email: string): Promise<boolean> {
  if (!email) return false;
@@ -99,6 +100,31 @@ export async function addIncomingNote(id: string, by: string, note: string, opti
  if (!/^[\da-f-]{36}$/i.test(id)) return {error:'Contact not found.'};
  await dbReady();
  await db()`insert into inquiry_activity(id,inquiry_id,by,kind,note) select ${randomUUID()},id,${by.slice(0,254)},'note',${clean} from inquiries where id=${id}`;
+ return {ok:true};
+}
+/** A note on this inquiry that `actor` may change. Only kind 'note'; other history stays as recorded. */
+async function ownIncomingNote(id: string, inquiryId: string, actor: NoteActor) {
+ if (!/^[\da-f-]{36}$/i.test(id) || !/^[\da-f-]{36}$/i.test(inquiryId)) return {error:'That note is gone. Reload and try again.'};
+ await dbReady();
+ const [row] = await db()`select by from inquiry_activity where id=${id} and inquiry_id=${inquiryId} and kind='note'`;
+ if (!row) return {error:'That note is gone. Reload and try again.'};
+ if (!mayChangeNote(String(row.by || ''), actor)) return {error:'Only the person who wrote this note or an admin can change it.'};
+ return {ok:true as const};
+}
+export async function editIncomingNote(input: {id: string; inquiryId: string; note: string; actor: NoteActor}, options: WriteOptions = {}) {
+ if (!incomingWritesAllowed(options.env)) return {skipped:'not-production'};
+ const clean = input.note.trim().slice(0,2000);
+ if (!clean) return {error:'Add a note.'};
+ const found = await ownIncomingNote(input.id, input.inquiryId, input.actor);
+ if ('error' in found) return found;
+ await db()`update inquiry_activity set note=${clean}, edited_at=now() where id=${input.id} and kind='note'`;
+ return {ok:true};
+}
+export async function deleteIncomingNote(input: {id: string; inquiryId: string; actor: NoteActor}, options: WriteOptions = {}) {
+ if (!incomingWritesAllowed(options.env)) return {skipped:'not-production'};
+ const found = await ownIncomingNote(input.id, input.inquiryId, input.actor);
+ if ('error' in found) return found;
+ await db()`delete from inquiry_activity where id=${input.id} and kind='note'`;
  return {ok:true};
 }
 export async function setIncomingCursor(key: string, value: string, options: WriteOptions = {}) {

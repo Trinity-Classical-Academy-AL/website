@@ -167,9 +167,10 @@ export { skipTourSeriesDate, deleteTourSeries, deleteTourSeriesFrom } from './to
 
 export { CHICAGO, parseUsDate, formatUsDate, parseClock, longDate, shortDate, formatLongDate, formatMonthDay, formatTimeRange, formatBannerWhen, isIsoDate, isHhmm, addDays, shortCalendarLabel, shortDateWithoutYear, receivedLabel, getFlyerExpirationTime, isFlyerExpired } from './time.ts';
 export {
-	addFamilyNote, answerJoinRequest, attachEmailsToFamily, combineChildEntries, listChildEntries, type ChildEntry, answeringFamily, cancelJoinRequest, inviteToFamily, listFamilyActivity, listJoinRequests,
+	addFamilyNote, editFamilyNote, deleteFamilyNote, answerJoinRequest, attachEmailsToFamily, combineChildEntries, listChildEntries, type ChildEntry, answeringFamily, cancelJoinRequest, inviteToFamily, listFamilyActivity, listJoinRequests,
 	logFamilyActivity, mergeFamilies, requestToJoin, type FamilyActivityItem, type JoinRequest,
 } from './family-merge.ts';
+export { mayChangeNote, type NoteActor } from './note-access.ts';
 export { addGuardian, claimEmail, currentGuardian, pickGuardian, ensurePeople, listGuardians, mergePeople, removeGuardian, renameGuardian, type Guardian } from './people.ts';
 export {
 	APPLICATION_STATUSES, CLOSED, ENROLLMENT_LABELS, PIPELINE, addApplicationChild, classReachSignupUrl, setClassReachSignupUrl, applicationReference, saveApplicationNotes, saveReference, type PastoralReference, applicationStatusLabel, listApplications, removeApplicationChild, setChildEnrollment, type ApplicationChild, type EnrollmentStatus, normalizeSchoolYear, schoolYearOf, setApplicationStatus, resendClassReachLink, shiftSchoolYear,

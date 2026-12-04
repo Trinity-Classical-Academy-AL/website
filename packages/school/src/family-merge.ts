@@ -3,6 +3,7 @@ import { db, dbReady } from './db.ts';
 import { notifyStaff, portalOrigin, sendEmail } from './email.ts';
 import type { Result } from './result.ts';
 import { ensurePeople } from './people.ts';
+import { mayChangeNote, type NoteActor } from './note-access.ts';
 
 /**
  * Families join by request, never by lookup: whoever asks never learns whether an
@@ -25,7 +26,7 @@ export type JoinRequest = {
 	toEmail: string;
 };
 
-export type FamilyActivityItem = { id: string; at: string; by: string; kind: 'note' | 'merged' | 'joined' | 'request'; note: string };
+export type FamilyActivityItem = { id: string; at: string; by: string; kind: 'note' | 'merged' | 'joined' | 'request'; note: string; editedAt: string | null };
 
 const REQUEST_DAYS = 14;
 const MAX_OPEN_PER_FAMILY = 5;
@@ -75,7 +76,34 @@ export async function addFamilyNote(familyId: string, by: string, note: string):
 export async function listFamilyActivity(familyId: string): Promise<FamilyActivityItem[]> {
 	await dbReady();
 	const rows = await db()`select * from family_activity where family_id = ${familyId} order by at desc, id`;
-	return rows.map((row) => ({ id: String(row.id), at: iso(row.at), by: String(row.by), kind: row.kind, note: String(row.note) }));
+	return rows.map((row) => ({ id: String(row.id), at: iso(row.at), by: String(row.by), kind: row.kind, note: String(row.note), editedAt: row.edited_at ? iso(row.edited_at) : null }));
+}
+
+/** A staff note on this family that `actor` may change, else an error. Only kind 'note'. */
+async function ownNote(input: { id: string; familyId: string; actor: NoteActor }): Promise<Result<{ by: string }>> {
+	await dbReady();
+	if (!/^[\da-f-]{36}$/i.test(input.id) || !/^[\da-f-]{36}$/i.test(input.familyId)) return { ok: false, error: 'That note is gone. Reload and try again.' };
+	const [row] = await db()`select by from family_activity where id = ${input.id} and family_id = ${input.familyId} and kind = 'note'`;
+	if (!row) return { ok: false, error: 'That note is gone. Reload and try again.' };
+	if (!mayChangeNote(String(row.by), input.actor)) return { ok: false, error: 'Only the person who wrote this note or an admin can change it.' };
+	return { ok: true, by: String(row.by) };
+}
+
+/** Correct a staff note's text. Author and time stay; edited_at marks it. */
+export async function editFamilyNote(input: { id: string; familyId: string; note: string; actor: NoteActor }): Promise<Result> {
+	if (!input.note.trim()) return { ok: false, error: 'Write a note first.' };
+	const found = await ownNote(input);
+	if (!found.ok) return found;
+	await db()`update family_activity set note = ${input.note.trim().slice(0, 4000)}, edited_at = now() where id = ${input.id} and kind = 'note'`;
+	return { ok: true };
+}
+
+/** Remove a staff note (e.g. written on the wrong family). Gone for good. */
+export async function deleteFamilyNote(input: { id: string; familyId: string; actor: NoteActor }): Promise<Result> {
+	const found = await ownNote(input);
+	if (!found.ok) return found;
+	await db()`delete from family_activity where id = ${input.id} and kind = 'note'`;
+	return { ok: true };
 }
 
 /**

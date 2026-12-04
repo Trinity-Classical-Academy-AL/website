@@ -7,7 +7,7 @@ import {
 	removeStudent, saveHouseholdName, saveStudent, getTourRequest, enrollmentDraft, prospectChildYears,
 } from '@tca/school';
 import { TOUR_REQUEST_TOASTS, newTour, tourRequestActions } from './tour-request.ts';
-import { buildDirectory, familyFeed, interviewDates, markEnrolledFrom, nextStepActions, removeProspectChildFrom, saveProspectChildFrom, childDraftFrom, childSheetView, type ChildDraft } from './families.ts';
+import { buildDirectory, familyFeed, noteChangeActions, interviewDates, markEnrolledFrom, nextStepActions, removeProspectChildFrom, saveProspectChildFrom, childDraftFrom, childSheetView, type ChildDraft } from './families.ts';
 import { canProposeTour, nextStep } from '../next-step.ts';
 
 /**
@@ -26,8 +26,10 @@ export async function loadFamily(Astro: AstroGlobal, family: NonNullable<AstroGl
 	const tourDraft: Record<string, string> = {};
 	// The Add child / Edit child sheet's last post, so an error reopens it with what was typed.
 	let childDraft = null as ChildDraft | null, childFailed = false;
+	const viewer = { email: by, roles: Astro.locals.roles ?? [] };
 	const actionResult = await runActions(Astro, {
 		...nextStepActions(Astro, by),
+		...noteChangeActions(viewer, () => self, subject.id),
 		...tourRequestActions((sent) => `${self}?${sent === 'exists' ? 'tour=1&' : ''}tour-sent=${sent}`, tourDraft, by),
 		student: async (form) => redirectOnSuccess(await saveStudent({
 			familyId: subject.id, id: String(form.get('id') ?? '') || undefined,
@@ -86,7 +88,7 @@ export async function loadFamily(Astro: AstroGlobal, family: NonNullable<AstroGl
 	// The same grouping as the Families list, so stage and follow-up always agree.
 	const directory = buildDirectory(accounts, inquiries, signups, Date.now(), await listApplications()).find((row) => row.account?.id === subject.id) ?? null;
 	const focus = directory?.inquiries.find((row) => row.status === 'new') ?? directory?.inquiries[0] ?? null;
-	const feed = directory ? await familyFeed(directory) : [];
+	const feed = directory ? await familyFeed(directory, viewer) : [];
 	const step = directory ? nextStep(directory, (await interviewDates()).get(subject.id) ?? null) : null;
 	const tourId = Astro.url.searchParams.get('tour') === '1' ? directory?.account?.tourId : null;
 	const tourRequest = tourId ? await getTourRequest(tourId)

@@ -20,7 +20,7 @@ export type IncomingInput = {
 export type IncomingRow = Omit<IncomingInput, 'externalSource' | 'externalId' | 'details'> & {
  id: string; externalSource: string; externalId: string | null; details: IncomingDetails & Record<string, unknown>;
 };
-export type IncomingActivity = { id: string; at: string; by: string; kind: 'imported' | 'contacted' | 'note' | 'status' | 'emailed'; note: string };
+export type IncomingActivity = { id: string; at: string; by: string; kind: 'imported' | 'contacted' | 'note' | 'status' | 'emailed'; note: string; editedAt: string | null };
 export type IncomingEnv = Record<string, string | undefined>;
 export function incomingWritesAllowed(env: IncomingEnv = process.env): boolean {
  // Netlify does not expose CONTEXT to the deployed function at runtime, so production is also marked by an

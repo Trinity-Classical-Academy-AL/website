@@ -17,6 +17,7 @@ create table if not exists inquiry_activity (
  note text
 );
 create index if not exists inquiry_activity_inquiry on inquiry_activity (inquiry_id, at);
+alter table inquiry_activity add column if not exists edited_at timestamptz;
 `;
 /** Safe to repeat; external imports already carry their explicit type. Run only behind the shared write guard. */
 export const INCOMING_BACKFILL_SQL = `

@@ -42,16 +42,11 @@ export function optimisticUpdate(form: HTMLFormElement, data: FormData): () => v
 			const typed = field?.value ?? '';
 			if (field) { field.value = ''; undo.push(() => { field.value = typed; }); }
 			for (const feed of root.querySelectorAll<HTMLElement>('[data-note-feed]')) {
-				// Same shape as a staff note in ActivityFeed.astro: (initial, option c), the text, then who · when.
-				const by = form.dataset.noteBy || 'You';
+				// Same shape as a staff note in ActivityFeed.astro: the text, then who · when.
 				const item = root.createElement('li'); item.className = 'feed-n';
-				if (feed.dataset.feedui === 'c') {
-					const avatar = root.createElement('span'); avatar.className = 'feed-av'; avatar.setAttribute('aria-hidden', 'true');
-					avatar.textContent = (by.trim()[0] ?? '·').toUpperCase(); item.append(avatar);
-				}
 				const body = root.createElement('p'); body.className = 'feed-t'; body.textContent = note;
 				const meta = root.createElement('div'); meta.className = 'feed-m';
-				const who = root.createElement('span'); who.textContent = `${by} · just now`;
+				const who = root.createElement('span'); who.textContent = `${form.dataset.noteBy || 'You'} · just now`;
 				meta.append(who); item.append(body, meta); feed.prepend(item);
 				undo.push(() => item.remove());
 			}

@@ -1031,18 +1031,11 @@ form.chips[data-incoming-filters] .chip{flex:none;white-space:nowrap}
   .feed-act{opacity:0;transition:opacity .12s}
   .feed-n:hover .feed-act,.feed-n:focus-within .feed-act,.feed-edit[open]{opacity:1}
 }
-/* TEMPORARY review options (?feedui=a|b|c). A note reads as written content, not a label:
-   the text steps up to 15px ink, its meta drops to 12.5px, and each option sets the note off. */
+/* A staff note reads as written content, not a label: a thin left rule, 15px ink text,
+   and a quieter 12.5px meta line. */
+.feed-n{border-left:2px solid var(--line-strong);padding:1px 0 1px 10px}
 .feed-n .feed-t{font-size:15px;line-height:1.45}
 .feed-n .feed-m{font-size:12.5px}
-/* a: a thin left rule */
-.feed[data-feedui="a"] .feed-n{border-left:2px solid var(--line-strong);padding:1px 0 1px 10px}
-/* b: a soft tinted block; negative inline margin keeps the text aligned with events */
-.feed[data-feedui="b"] .feed-n{background:var(--info-tint);border-radius:var(--r-md);padding:6px 10px 4px;margin:0 -10px}
-/* c: the author's initial beside the note */
-.feed[data-feedui="c"] .feed-n{display:grid;grid-template-columns:22px minmax(0,1fr);column-gap:8px;row-gap:1px}
-.feed[data-feedui="c"] .feed-n>*{grid-column:2}
-.feed[data-feedui="c"] .feed-av{grid-column:1;grid-row:1 / span 2;width:22px;height:22px;margin-top:1px;border-radius:50%;background:var(--info-tint);border:1px solid var(--line);color:var(--soft);font-size:11px;font-weight:500;display:flex;align-items:center;justify-content:center}
 /* sheet title with an inline "open full page" icon */
 .sh-tt-row{display:flex;align-items:center;gap:8px;min-width:0}
 .sh-tt-row .h2{min-width:0}

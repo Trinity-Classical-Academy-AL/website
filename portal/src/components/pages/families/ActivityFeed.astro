@@ -5,24 +5,19 @@ import { feedActor, type FeedItem } from '../../../lib/pages/families.ts';
  * One notes-and-activity log for a family: staff notes, contact history from every
  * inquiry, merges and join requests. New notes append in place (append-note).
  * `familyId` writes family notes; without it, notes go on the inquiry `inquiryId`.
- * Staff notes lead with their text, then one muted line (who · date · Edit · Delete).
+ * Staff notes lead with their text, set off by a thin left rule, then one quieter muted
+ * line (who · date · edit / delete icons).
  * System events (contacted, emailed, imported…) are a single muted line, plus their
  * text only when it says something the label doesn't.
  * Staff notes the viewer may change get pencil / trash icon buttons (note-edit, note-delete),
  * hidden until hover or focus on a fine pointer and always shown on touch.
- * TEMPORARY (mockups for review): `?feedui=a|b|c` picks how a note is set off from events —
- * a: left rule, b: soft tint, c: author initial. Default a. Remove the switch once one is picked.
  */
 interface Props { items: FeedItem[]; csrf: string; by: string; familyId?: string; inquiryId?: string }
 const { items, csrf, by, familyId, inquiryId } = Astro.props;
-const asked = Astro.url.searchParams.get('feedui');
-const ui = asked === 'b' || asked === 'c' ? asked : 'a';
-const initial = (who: string) => (who.trim()[0] ?? '·').toUpperCase();
 ---
-<ul class="feed" data-note-feed data-feedui={ui}>{items.map((item) => {
+<ul class="feed" data-note-feed>{items.map((item) => {
 	const meta = <>{item.who && <><span title={item.by}>{item.who}</span> · </>}{incomingDate(item.at)}{item.editedAt && <span title={`Edited ${incomingDate(item.editedAt)}`}> · edited</span>}</>;
 	return item.kind === 'note' ? <li class="feed-n" data-row={`note-${item.id}`}>
-	{ui === 'c' && <span class="feed-av" aria-hidden="true" title={item.by}>{initial(item.who)}</span>}
 	<p class="feed-t">{item.note}</p>
 	<div class="feed-m"><span>{meta}</span>{item.canChange && <>
 		<details class="feed-edit feed-act"><summary aria-label="Edit" title="Edit"><svg class="feed-i" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M11.1 2.6a1.5 1.5 0 0 1 2.1 0l.2.2a1.5 1.5 0 0 1 0 2.1L6 12.3l-3 .7.7-3z"/></svg><span class="feed-x">Cancel</span></summary>

@@ -45,12 +45,32 @@ const DAY = 86400000;
 /**
  * One row of a family's log. `source` says which store holds it (family_activity or
  * inquiry_activity) and `parent` its family or inquiry id. `canChange`: a staff note
- * this viewer may edit or delete (the server checks again).
+ * this viewer may edit or delete (the server checks again). `who` is the short actor
+ * shown on the row (full `by` stays in a tooltip); `detail` is the event's text unless
+ * it only repeats the label ("Marked contacted", "Imported from netlify-forms").
  */
 export type FeedItem = {
-	id: string; at: string; by: string; label: string; note: string; kind: string;
+	id: string; at: string; by: string; who: string; label: string; note: string; detail: string; kind: string;
 	source: 'family' | 'inquiry'; parent: string; editedAt: string | null; canChange: boolean;
 };
+/** "michelle.taylor@school.org" → "Michelle". Non-email actors ("netlify-forms", "Website") pass through. */
+export function feedActor(by: string): string {
+	const value = by.trim();
+	const at = value.indexOf('@');
+	if (at < 1) return value;
+	const first = value.slice(0, at).split(/[._+-]/)[0];
+	return first ? first[0].toUpperCase() + first.slice(1).toLowerCase() : value;
+}
+/** Boilerplate an event writes about itself; it says nothing the label and actor don't. */
+export function eventDetail(kind: string, label: string, by: string, note: string): string {
+	const text = note.trim(), plain = text.toLowerCase();
+	if (kind === 'note') return text;
+	if (!text || plain === label.toLowerCase()) return '';
+	if (kind === 'contacted' && plain === 'marked contacted') return '';
+	if (kind === 'emailed' && plain === 'opened email') return '';
+	if (kind === 'imported' && plain === `imported from ${by.trim().toLowerCase()}`) return '';
+	return text;
+}
 const FEED_LABELS: Record<string, string> = {
 	note: 'Note', merged: 'Families combined', request: 'Join request', joined: 'Joined',
 	imported: 'Imported', contacted: 'Contacted', emailed: 'Emailed', status: 'Status changed',
@@ -62,7 +82,8 @@ export async function familyFeed(row: Pick<DirectoryFamily, 'account' | 'inquiri
 		...row.inquiries.map((inquiry) => incomingActivity(inquiry.id)),
 	]);
 	const item = (source: FeedItem['source'], parent: string) => (entry: { id: string; at: string; by: string; kind: string; note: string; editedAt: string | null }): FeedItem => ({
-		id: entry.id, at: entry.at, by: entry.by, label: FEED_LABELS[entry.kind] ?? entry.kind, note: entry.note, kind: entry.kind,
+		id: entry.id, at: entry.at, by: entry.by, who: feedActor(entry.by), label: FEED_LABELS[entry.kind] ?? entry.kind, note: entry.note,
+		detail: eventDetail(entry.kind, FEED_LABELS[entry.kind] ?? entry.kind, entry.by, entry.note), kind: entry.kind,
 		source, parent, editedAt: entry.editedAt, canChange: entry.kind === 'note' && !!viewer && mayChangeNote(entry.by, viewer),
 	});
 	return [...own.map(item('family', row.account?.id ?? '')), ...perInquiry.flatMap((list, index) => list.map(item('inquiry', row.inquiries[index].id)))]

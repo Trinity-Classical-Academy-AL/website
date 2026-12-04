@@ -1,6 +1,6 @@
 import type { AstroGlobal } from 'astro';
 import {
-	addFamilyNote, addIncomingNote, csvResponse, formatChicago, incomingActivity, incomingDate, listFamilyAccounts, listFamilyActivity, listIncoming, listJoinRequests,
+	addFamilyNote, addIncomingNote, deleteFamilyNote, deleteIncomingNote, editFamilyNote, editIncomingNote, mayChangeNote, type NoteActor, csvResponse, formatChicago, incomingActivity, incomingDate, listFamilyAccounts, listFamilyActivity, listIncoming, listJoinRequests,
 	listUpdateSignups, listHiddenFamilies, markContacted, markProspectEmailed, toCsv,
 	listApplications, syncApplications, type Application, type FamilyAccount, type IncomingRow,
 	createTeacherApplication, db, resendClassReachLink, setApplicationStatus, getTourRequest, enrollmentDraft, markFamilyEnrolled,
@@ -42,20 +42,56 @@ export const followUpLabel = (value: FollowUp) => FOLLOW_UPS.find((item) => item
 
 const DAY = 86400000;
 
-export type FeedItem = { at: string; by: string; label: string; note: string };
+/**
+ * One row of a family's log. `source` says which store holds it (family_activity or
+ * inquiry_activity) and `parent` its family or inquiry id. `canChange`: a staff note
+ * this viewer may edit or delete (the server checks again).
+ */
+export type FeedItem = {
+	id: string; at: string; by: string; label: string; note: string; kind: string;
+	source: 'family' | 'inquiry'; parent: string; editedAt: string | null; canChange: boolean;
+};
 const FEED_LABELS: Record<string, string> = {
 	note: 'Note', merged: 'Families combined', request: 'Join request', joined: 'Joined',
 	imported: 'Imported', contacted: 'Contacted', emailed: 'Emailed', status: 'Status changed',
 };
 /** Family notes and every inquiry's contact history, newest first. */
-export async function familyFeed(row: Pick<DirectoryFamily, 'account' | 'inquiries'>): Promise<FeedItem[]> {
+export async function familyFeed(row: Pick<DirectoryFamily, 'account' | 'inquiries'>, viewer?: NoteActor): Promise<FeedItem[]> {
 	const [own, ...perInquiry] = await Promise.all([
 		row.account ? listFamilyActivity(row.account.id) : Promise.resolve([]),
 		...row.inquiries.map((inquiry) => incomingActivity(inquiry.id)),
 	]);
-	return [...own, ...perInquiry.flat()]
-		.map((item) => ({ at: item.at, by: item.by, label: FEED_LABELS[item.kind] ?? item.kind, note: item.note }))
+	const item = (source: FeedItem['source'], parent: string) => (entry: { id: string; at: string; by: string; kind: string; note: string; editedAt: string | null }): FeedItem => ({
+		id: entry.id, at: entry.at, by: entry.by, label: FEED_LABELS[entry.kind] ?? entry.kind, note: entry.note, kind: entry.kind,
+		source, parent, editedAt: entry.editedAt, canChange: entry.kind === 'note' && !!viewer && mayChangeNote(entry.by, viewer),
+	});
+	return [...own.map(item('family', row.account?.id ?? '')), ...perInquiry.flatMap((list, index) => list.map(item('inquiry', row.inquiries[index].id)))]
 		.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
+
+/**
+ * Edit / Delete on a staff note (ActivityFeed.astro), on the family page and the
+ * Families sheet. Admins change any note, other staff only their own; inquiry notes
+ * keep the same production-only write guard as adding one. No email.
+ */
+export function noteChangeActions(viewer: NoteActor, done: () => string, familyId?: string) {
+	const outcome = (result: object) => 'error' in result ? { error: String(result.error) }
+		: 'skipped' in result ? { error: 'Contact updates are available in production.' } : { redirect: done() };
+	// On a family's own page, its family notes are the only ones in reach.
+	const target = (form: FormData) => {
+		const inquiry = form.get('source') === 'inquiry';
+		return { id: String(form.get('id') || ''), parent: !inquiry && familyId ? familyId : String(form.get('parent') || ''), inquiry };
+	};
+	return {
+		'note-edit': async (form: FormData) => {
+			const { id, parent, inquiry } = target(form), note = String(form.get('note') || '');
+			return outcome(inquiry ? await editIncomingNote({ id, inquiryId: parent, note, actor: viewer }) : await editFamilyNote({ id, familyId: parent, note, actor: viewer }));
+		},
+		'note-delete': async (form: FormData) => {
+			const { id, parent, inquiry } = target(form);
+			return outcome(inquiry ? await deleteIncomingNote({ id, inquiryId: parent, actor: viewer }) : await deleteFamilyNote({ id, familyId: parent, actor: viewer }));
+		},
+	};
 }
 
 export type DirectoryFamily = {
@@ -255,7 +291,9 @@ export async function loadFamilyDirectory(Astro: AstroGlobal, family: NonNullabl
 		'error' in result ? { error: result.error } : 'skipped' in result ? { error: 'Contact updates are available in production.' } : { redirect: closeUrl };
 	const tourDraft: Record<string, string> = {};
 	let childDraft = null as ChildDraft | null, childFailed = false;
+	const viewer: NoteActor = { email: by, roles: Astro.locals.roles ?? [] };
 	const result = await runActions(Astro, {
+		...noteChangeActions(viewer, () => Astro.url.pathname + Astro.url.search),
 		'email-account': async (form) => saved(await markProspectEmailed(String(form.get('id') || ''), by)),
 		emailed: async (form) => saved(await markContacted(String(form.get('id') || ''), by, 'emailed')),
 		// Notes keep the sheet open: back to the same URL, which still has ?family=.
@@ -334,7 +372,7 @@ export async function loadFamilyDirectory(Astro: AstroGlobal, family: NonNullabl
 	// Legacy links (/admin/prospects?contact=<inquiry id>) land here as ?family=<id>.
 	const selected = findFamily(rows, params.get('family'));
 	const focus = selected?.inquiries.find((row) => row.status === 'new') ?? selected?.inquiries[0] ?? null;
-	const feed = selected ? await familyFeed(selected) : [];
+	const feed = selected ? await familyFeed(selected, viewer) : [];
 	// "Propose a time" / "Change time" on the family's next step opens their tour request in place of the sheet.
 	// A family with no tour gets a new one (Propose a tour time).
 	const tourId = params.get('tour') === '1' ? selected?.account?.tourId : null;

@@ -295,6 +295,8 @@ create table if not exists family_activity (
   note text not null default ''
 );
 create index if not exists family_activity_family_at on family_activity (family_id, at desc);
+-- Staff can correct a note; at/by stay, edited_at marks the change.
+alter table family_activity add column if not exists edited_at timestamptz;
 -- The old single staff note becomes the first entry of the log, once.
 insert into family_activity (id, family_id, at, by, kind, note)
   select gen_random_uuid(), f.id, f.created_at, 'Staff note', 'note', f.staff_note from families f

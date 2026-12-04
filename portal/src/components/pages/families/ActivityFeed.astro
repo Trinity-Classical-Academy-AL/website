@@ -1,19 +1,23 @@
 ---
 import { incomingDate } from '@tca/school';
-import type { FeedItem } from '../../../lib/pages/families.ts';
+import { feedActor, type FeedItem } from '../../../lib/pages/families.ts';
 /**
  * One notes-and-activity log for a family: staff notes, contact history from every
  * inquiry, merges and join requests. New notes append in place (append-note).
  * `familyId` writes family notes; without it, notes go on the inquiry `inquiryId`.
+ * Staff notes lead with their text, then one muted line (who · date · Edit · Delete).
+ * System events (contacted, emailed, imported…) are a single muted line, plus their
+ * text only when it says something the label doesn't.
  * Staff notes the viewer may change get quiet Edit / Delete links (note-edit, note-delete).
  */
 interface Props { items: FeedItem[]; csrf: string; by: string; familyId?: string; inquiryId?: string }
 const { items, csrf, by, familyId, inquiryId } = Astro.props;
 ---
-<ul class="feed" data-note-feed>{items.map((item) => <li data-row={`note-${item.id}`}>
-	<p class="feed-h"><strong>{item.label}</strong><span class="mute">{item.by ? `${item.by} · ` : ''}{incomingDate(item.at)}{item.editedAt && <span title={`Edited ${incomingDate(item.editedAt)}`}> · edited</span>}</span></p>
-	{item.note && <p>{item.note}</p>}
-	{item.canChange && <div class="feed-act">
+<ul class="feed" data-note-feed>{items.map((item) => {
+	const meta = <>{item.who && <><span title={item.by}>{item.who}</span> · </>}{incomingDate(item.at)}{item.editedAt && <span title={`Edited ${incomingDate(item.editedAt)}`}> · edited</span>}</>;
+	return item.kind === 'note' ? <li class="feed-n" data-row={`note-${item.id}`}>
+	<p class="feed-t">{item.note}</p>
+	<div class="feed-m"><span>{meta}</span>{item.canChange && <>
 		<details class="feed-edit"><summary>Edit</summary>
 			<form class="sh-note-f" method="post" data-enhance data-success="Note saved.">
 				<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="note-edit" />
@@ -27,10 +31,14 @@ const { items, csrf, by, familyId, inquiryId } = Astro.props;
 			<input type="hidden" name="id" value={item.id} /><input type="hidden" name="source" value={item.source} /><input type="hidden" name="parent" value={item.parent} />
 			<button class="feed-del" data-confirm="Delete this note? It can’t be undone." data-confirm-yes="Delete note" data-confirm-danger>Delete</button>
 		</form>
-	</div>}
-</li>)}</ul>
+	</>}</div>
+</li> : <li class="feed-e" data-row={`note-${item.id}`}>
+	<p class="feed-m"><span><b>{item.label}</b> · {meta}</span></p>
+	{item.detail && <p class="feed-d">{item.detail}</p>}
+</li>;
+})}</ul>
 {items.length === 0 && <p class="mute" data-note-empty>No notes yet.</p>}
-{(familyId || inquiryId) && <form class="sh-note-f" method="post" data-enhance data-optimistic="append-note" data-note-by={by} data-success="Note added.">
+{(familyId || inquiryId) && <form class="sh-note-f" method="post" data-enhance data-optimistic="append-note" data-note-by={feedActor(by)} data-success="Note added.">
 	<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="note" />
 	{familyId ? <input type="hidden" name="family" value={familyId} /> : <input type="hidden" name="id" value={inquiryId} />}
 	<textarea class="inp" name="note" rows="3" maxlength="2000" required aria-label="Add a note" placeholder="Add a note"></textarea>

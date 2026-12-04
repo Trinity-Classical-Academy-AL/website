@@ -42,12 +42,12 @@ export function optimisticUpdate(form: HTMLFormElement, data: FormData): () => v
 			const typed = field?.value ?? '';
 			if (field) { field.value = ''; undo.push(() => { field.value = typed; }); }
 			for (const feed of root.querySelectorAll<HTMLElement>('[data-note-feed]')) {
-				const item = root.createElement('li');
-				const head = root.createElement('p'); head.className = 'feed-h';
-				const kind = root.createElement('strong'); kind.textContent = 'Note';
-				const meta = root.createElement('span'); meta.className = 'mute'; meta.textContent = `${form.dataset.noteBy || 'You'} · just now`;
-				const body = root.createElement('p'); body.textContent = note;
-				head.append(kind, meta); item.append(head, body); feed.prepend(item);
+				// Same shape as a staff note in ActivityFeed.astro: the text, then who · when.
+				const item = root.createElement('li'); item.className = 'feed-n';
+				const body = root.createElement('p'); body.className = 'feed-t'; body.textContent = note;
+				const meta = root.createElement('div'); meta.className = 'feed-m';
+				const who = root.createElement('span'); who.textContent = `${form.dataset.noteBy || 'You'} · just now`;
+				meta.append(who); item.append(body, meta); feed.prepend(item);
 				undo.push(() => item.remove());
 			}
 			root.querySelectorAll<HTMLElement>('[data-note-empty]').forEach(rememberHidden);

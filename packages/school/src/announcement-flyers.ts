@@ -97,18 +97,20 @@ export async function announcementFlyerFile(id: string, options: { thumb?: boole
  * Inline, with the sniffed type and a sanitized name; private and never sniffed by the browser.
  */
 export async function announcementFlyerResponse(id: string, viewer: { signedIn: boolean; staff?: boolean; thumb?: boolean; ifNoneMatch?: string | null }): Promise<Response> {
-	const missing = () => new Response('Not found', { status: 404, headers: { 'cache-control': 'private, no-store' } });
+	// Never in a shared cache: who may see a flyer can change (the middleware does this for pages).
+	const shared = { 'cache-control': 'private, no-cache', 'netlify-cdn-cache-control': 'no-store' };
+	const missing = () => new Response('Not found', { status: 404, headers: shared });
 	if (!viewer.signedIn || !id) return missing();
 	const file = await announcementFlyerFile(id, viewer);
 	if (!file) return missing();
 	// Checked again on every view (access can change), but an unchanged file isn't sent twice.
-	if ('notModified' in file) return new Response(null, { status: 304, headers: { etag: file.etag, 'cache-control': 'private, no-cache' } });
+	if ('notModified' in file) return new Response(null, { status: 304, headers: { ...shared, etag: file.etag } });
 	const name = file.name.replace(/[^\w.\- ]+/g, '') || 'flyer';
 	return new Response(file.data as BodyInit, { headers: {
 		'content-type': file.type,
 		'content-length': String(file.data.byteLength),
 		'content-disposition': `inline; filename="${name}"`,
-		'cache-control': 'private, no-cache',
+		...shared,
 		etag: file.etag,
 		'x-content-type-options': 'nosniff',
 	} });

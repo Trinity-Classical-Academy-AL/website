@@ -283,6 +283,10 @@ dbtest('the flyer route revalidates: an ETag from the stored key, and 304 withou
 	const again = await announcementFlyerResponse(made.id, { signedIn: true, ifNoneMatch: etag });
 	assert.equal(again.status, 304);
 	assert.equal(again.headers.get('etag'), etag);
+	for (const response of [first, again, await announcementFlyerResponse(randomUUID(), { signedIn: true })]) {
+		assert.equal(response.headers.get('netlify-cdn-cache-control'), 'no-store', `no CDN copy (${response.status})`);
+		assert.match(response.headers.get('cache-control'), /^private/);
+	}
 	assert.equal(await again.text(), '');
 	const thumb = await announcementFlyerResponse(made.id, { signedIn: true, thumb: true });
 	assert.notEqual(thumb.headers.get('etag'), etag, 'the preview has its own tag');

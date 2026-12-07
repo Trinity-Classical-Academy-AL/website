@@ -282,9 +282,10 @@ const today = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', 
 		const alt = altField.querySelector('textarea')!, hint = q<HTMLElement>('[data-an-alt-hint]');
 		const img = box.querySelector<HTMLImageElement>('[data-fly-img]')!, pdfTag = box.querySelector<HTMLElement>('[data-fly-pdf]')!;
 		const hadSaved = box.dataset.state === 'file';
+		const savedAlt = alt.value;
 		const saved = { pv: pv.innerHTML, src: img.getAttribute('src') || '', name: box.querySelector('[data-fly-name]')!.textContent || '', size: box.querySelector('[data-fly-size]')!.textContent || '', pdf: box.dataset.kind === 'application/pdf' };
 		let kind = hadSaved ? (saved.pdf ? 'application/pdf' : 'image') : '';
-		let objectUrl = '', thumbUrl = '', run = 0;
+		let objectUrl = '', thumbUrl = '', run = 0, picks = 0;
 		// The files that will upload: a rejected pick puts these back.
 		let current: File | null = null, currentThumb: File | null = null;
 		const attach = (target: HTMLInputElement, file: File | null) => { const list = new DataTransfer(); if (file) list.items.add(file); target.files = list.files; };
@@ -328,15 +329,17 @@ const today = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', 
 		const fail = (message: string) => { error.hidden = false; error.querySelector('span')!.textContent = message; attach(input, current); attach(thumb, currentThumb); };
 		const take = async (file: File | undefined) => {
 			if (!file) return;
-			const mine = ++run;
+			// A rejected pick changes nothing, not even a preview still being drawn for the current file.
+			const pickId = ++picks;
 			const type = await sniff(file);
-			if (mine !== run) return;
-			hold(false);
+			if (pickId !== picks) return;
 			if (!type || file.size > FLYER_MAX) return fail(`${file.name}${file.size > FLYER_MAX ? ` is ${kb(file.size)}` : ' isn’t a PDF, PNG or JPG'}. ${FLYER_ERROR}${file.size > FLYER_MAX ? ' Try “Reduce file size” when saving the PDF, or export a JPG.' : ''}`);
+			const mine = ++run;
+			hold(false);
 			error.hidden = true;
 			remove.checked = false;
-			// A new file: the old description was about the old one.
-			if (box.dataset.state === 'file' && file !== current) alt.value = '';
+			// A new file: any description was about another file.
+			if (file !== current) alt.value = '';
 			if (input.files?.[0] !== file) attach(input, file);
 			thumb.value = '';
 			current = file; currentThumb = null;
@@ -352,8 +355,9 @@ const today = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', 
 			box.querySelector('[data-fly-size]')!.textContent = `${kb(file.size)} · making a preview…`;
 			try {
 				// pdf.js loads only here, the first time a PDF is picked.
-				const draw = import('../../../scripts/pdf-thumb.ts').then(({ pdfFirstPage }) => pdfFirstPage(file, previewBudget(file.size, otherBytes())));
-				const page = await Promise.race([draw, new Promise<null>((resolve) => setTimeout(() => resolve(null), PREVIEW_WAIT))]);
+				const stop = new AbortController();
+				const draw = import('../../../scripts/pdf-thumb.ts').then(({ pdfFirstPage }) => pdfFirstPage(file, previewBudget(file.size, otherBytes()), stop.signal));
+				const page = await Promise.race([draw, new Promise<null>((resolve) => setTimeout(() => { stop.abort(); resolve(null); }, PREVIEW_WAIT))]);
 				if (mine !== run || !page) return;
 				attach(thumb, page); currentThumb = page;
 				thumbUrl = URL.createObjectURL(page);
@@ -369,8 +373,9 @@ const today = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', 
 			const target = event.target as Element;
 			if (target.closest('[data-fly-pick]')) { input.click(); return; }
 			if (target.closest('[data-fly-remove]')) {
-				run++; input.value = ''; thumb.value = ''; current = null; currentThumb = null;
+				run++; picks++; input.value = ''; thumb.value = ''; current = null; currentThumb = null;
 				hold(false);
+				error.hidden = true;
 				remove.checked = hadSaved;
 				box.dataset.state = hadSaved ? 'removed' : 'empty';
 				pv.replaceChildren();
@@ -379,6 +384,8 @@ const today = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', 
 			}
 			if (target.closest('[data-fly-restore]')) {
 				remove.checked = false;
+				alt.value = savedAlt;
+				error.hidden = true;
 				kind = saved.pdf ? 'application/pdf' : 'image';
 				box.dataset.state = 'file';
 				card(saved.src, saved.pdf, saved.name, saved.size);
@@ -387,6 +394,11 @@ const today = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', 
 			}
 		});
 		input.addEventListener('change', () => void take(input.files?.[0]));
+		// Text typed after the preview was made counts too: drop the preview if the request would be too big.
+		window.addEventListener('submit', (event) => {
+			if (event.target !== form || !current || !currentThumb) return;
+			if (previewBudget(current.size, otherBytes()) < currentThumb.size) { thumb.value = ''; currentThumb = null; }
+		}, true);
 		alt.addEventListener('input', hints);
 		form.addEventListener('change', (event) => { if ((event.target as Element).matches('[data-an-delivery], [data-an-audience]')) hints(); });
 		box.addEventListener('dragover', (event) => { event.preventDefault(); box.classList.add('over'); });

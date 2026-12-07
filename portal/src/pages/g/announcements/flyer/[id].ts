@@ -7,5 +7,5 @@ import { announcementFlyerResponse } from '@tca/school';
  * sends signed-out visitors to sign-in and keeps /g to guardians.
  */
 export const prerender = false;
-export const GET: APIRoute = ({ params, locals, url }) =>
-	announcementFlyerResponse(params.id || '', { signedIn: Boolean(locals.family), thumb: url.searchParams.get('thumb') === '1' });
+export const GET: APIRoute = ({ params, locals, url, request }) =>
+	announcementFlyerResponse(params.id || '', { signedIn: Boolean(locals.family), thumb: url.searchParams.get('thumb') === '1', ifNoneMatch: request.headers.get('if-none-match') });

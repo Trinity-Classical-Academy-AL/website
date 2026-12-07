@@ -33,7 +33,7 @@ const flyerFields = async (form: FormData) => {
 	const thumb = form.get('flyerThumb');
 	if (file instanceof File && file.size > ANNOUNCEMENT_FLYER_MAX) return { error: FLYER_TYPE_ERROR };
 	return {
-		flyer: file instanceof File && file.size ? { bytes: new Uint8Array(await file.arrayBuffer()), name: file.name, thumb: thumb instanceof File && thumb.size ? new Uint8Array(await thumb.arrayBuffer()) : null } : null,
+		flyer: file instanceof File && (file.size || file.name) ? { bytes: new Uint8Array(await file.arrayBuffer()), name: file.name, thumb: thumb instanceof File && thumb.size ? new Uint8Array(await thumb.arrayBuffer()) : null } : null,
 		removeFlyer: form.get('removeFlyer') === 'yes',
 		flyerAlt: form.has('flyerAlt') ? String(form.get('flyerAlt')) : undefined,
 	};
@@ -76,7 +76,7 @@ const flyerSrc = id ? `/admin/announcements/${id}/flyer` : '';
 const kb = (bytes: number) => bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 const ic = { 'aria-hidden': 'true', width: '16', height: '16', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.75', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' } as const;
 // Email is unchanged: the flyer is on the portal letter only.
-const flyerNote = (delivery: string) => delivery === 'email' ? 'Email only letters aren’t on the portal, so families won’t see the flyer. Choose Portal + email to include it.' : 'The email doesn’t include the flyer. Families see it on the portal letter.';
+const flyerNote = (delivery: string, audience: string) => audience === 'prospective' ? 'Letters to prospective families aren’t on the portal, so they won’t see the flyer.' : delivery === 'email' ? 'Email only letters aren’t on the portal, so families won’t see the flyer. Choose Portal + email to include it.' : 'The email doesn’t include the flyer. Families see it on the portal letter.';
 const today = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'America/Chicago' }).format(existing?.sentAt ? new Date(existing.sentAt) : new Date());
 ---
 <PortalLayout title={`${existing ? existing.title : 'New announcement'} — TCA Portal`} current="/admin/announcements" roles={family.roles} name={family.name} email={family.email}>
@@ -174,7 +174,7 @@ const today = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', 
 							<textarea class="inp" name="flyerAlt" rows="3" maxlength="400" placeholder="Fall Family Night: Friday, Dec 12, 6 PM, Fellowship Hall…">{draft.flyerAlt}</textarea>
 							<span class="mute small" data-an-alt-hint>Read aloud to families who use a screen reader. Include the date, time and place.</span>
 						</label>
-						<p class="mute small an-fly-note" data-an-fly-note hidden={!flyer || draft.delivery === 'portal'}>{flyerNote(draft.delivery)}</p>
+						<p class="mute small an-fly-note" data-an-fly-note hidden={!flyer || (draft.delivery === 'portal' && draft.audience !== 'prospective')}>{flyerNote(draft.delivery, draft.audience)}</p>
 					</>}
 				</div>
 				<p class="mute small" data-an-reach>{sent ? (existing!.mailed ? `Emailed to ${existing!.mailed} ${existing!.mailed === 1 ? 'family' : 'families'} on ${formatChicago(existing!.sentAt, false)}.` : `Published ${formatChicago(existing!.sentAt, false)}.`) : ''}</p>
@@ -193,6 +193,7 @@ const today = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', 
 </PortalLayout>
 
 <script>
+	import { previewBudget } from '../../../scripts/flyer-budget.ts';
 	// Composer: the letter grows as you type; Email shows the real email; the send button says where it goes.
 	// Rich text: the editor's HTML goes to the hidden body field (the server sanitizes it).
 	const sync = (editor: HTMLElement) => {
@@ -253,8 +254,8 @@ const today = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', 
 	// shown in the letter as families will see it, and uploads on Save. A PDF also gets a page-1
 	// preview drawn here; if that fails the PDF still attaches and families get a link instead.
 	const FLYER_MAX = 4 * 1024 * 1024;
-	// A Netlify function takes about 4.5 MB of files per request; the preview gets what's left (1 MB at most).
-	const FILES_MAX = 4.5 * 1024 * 1024 - 128 * 1024;
+	// A stuck pdf.js (odd PDF, blocked worker) mustn't hold Save: give up on the preview after this.
+	const PREVIEW_WAIT = 10_000;
 	const FLYER_ERROR = 'Flyer must be a PDF, PNG or JPG under 4 MB.';
 	const kb = (bytes: number) => bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 	const sniff = async (file: File) => {
@@ -270,7 +271,7 @@ const today = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', 
 		node.append(...children);
 		return node;
 	};
-	const flyerNote = (delivery: string) => delivery === 'email' ? 'Email only letters aren’t on the portal, so families won’t see the flyer. Choose Portal + email to include it.' : 'The email doesn’t include the flyer. Families see it on the portal letter.';
+	const flyerNote = (delivery: string, audience: string) => audience === 'prospective' ? 'Letters to prospective families aren’t on the portal, so they won’t see the flyer.' : delivery === 'email' ? 'Email only letters aren’t on the portal, so families won’t see the flyer. Choose Portal + email to include it.' : 'The email doesn’t include the flyer. Families see it on the portal letter.';
 	const bindFlyer = (form: HTMLFormElement) => {
 		const box = form.querySelector<HTMLElement>('[data-fly]');
 		if (!box || form.dataset.flyerBound) return;
@@ -283,18 +284,23 @@ const today = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', 
 		const hadSaved = box.dataset.state === 'file';
 		const saved = { pv: pv.innerHTML, src: img.getAttribute('src') || '', name: box.querySelector('[data-fly-name]')!.textContent || '', size: box.querySelector('[data-fly-size]')!.textContent || '', pdf: box.dataset.kind === 'application/pdf' };
 		let kind = hadSaved ? (saved.pdf ? 'application/pdf' : 'image') : '';
-		let objectUrl = '', thumbUrl = '', run = 0, holding = 0;
-		// Hold Save, Publish and Send preview while a PDF preview is drawn (a second or two).
+		let objectUrl = '', thumbUrl = '', run = 0;
+		// The files that will upload: a rejected pick puts these back.
+		let current: File | null = null, currentThumb: File | null = null;
+		const attach = (target: HTMLInputElement, file: File | null) => { const list = new DataTransfer(); if (file) list.items.add(file); target.files = list.files; };
+		// Hold Save, Publish and Send preview while a PDF preview is drawn (a second or two);
+		// a new pick or Remove lets go at once.
 		const hold = (on: boolean) => {
-			holding = Math.max(0, holding + (on ? 1 : -1));
-			[...document.querySelectorAll<HTMLButtonElement>(`button[form="${form.id}"]`), ...form.querySelectorAll<HTMLButtonElement>('button[name="action"]')].forEach((button) => { button.disabled = holding > 0; });
+			[...document.querySelectorAll<HTMLButtonElement>(`button[form="${form.id}"]`), ...form.querySelectorAll<HTMLButtonElement>('button[name="action"]')].forEach((button) => { button.disabled = on; });
 		};
+		const otherBytes = () => new Blob([...new FormData(form).entries()].map(([, value]) => typeof value === 'string' ? value : '')).size + 16 * 1024;
 		const hints = () => {
 			const delivery = form.querySelector<HTMLInputElement>('[data-an-delivery]:checked')?.value ?? 'both';
+			const audience = form.querySelector<HTMLSelectElement>('[data-an-audience]')?.value ?? 'all';
 			const has = box.dataset.state === 'file';
 			altField.hidden = !has;
-			note.hidden = !has || delivery === 'portal';
-			note.textContent = flyerNote(delivery);
+			note.hidden = !has || (delivery === 'portal' && audience !== 'prospective');
+			note.textContent = flyerNote(delivery, audience);
 			hint.textContent = kind === 'application/pdf' ? 'Optional for a PDF: families open the PDF itself. A short summary still helps.'
 				: alt.value.trim() ? 'Read aloud to families who use a screen reader. Include the date, time and place.'
 				: 'Read aloud to families who use a screen reader. Without one, they only hear “Flyer.”';
@@ -319,17 +325,21 @@ const today = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', 
 				pv.replaceChildren(el('figure', { class: 'lf' }, el('a', { class: 'lf-row', href: objectUrl, target: '_blank', rel: 'noopener' }, el('span', { class: 'lf-row-t' }, el('strong', {}, 'Open flyer (PDF)'), el('span', {}, `${file.name} · ${kb(file.size)}`)))));
 			}
 		};
-		const fail = (message: string) => { error.hidden = false; error.querySelector('span')!.textContent = message; input.value = ''; thumb.value = ''; };
+		const fail = (message: string) => { error.hidden = false; error.querySelector('span')!.textContent = message; attach(input, current); attach(thumb, currentThumb); };
 		const take = async (file: File | undefined) => {
 			if (!file) return;
 			const mine = ++run;
 			const type = await sniff(file);
 			if (mine !== run) return;
+			hold(false);
 			if (!type || file.size > FLYER_MAX) return fail(`${file.name}${file.size > FLYER_MAX ? ` is ${kb(file.size)}` : ' isn’t a PDF, PNG or JPG'}. ${FLYER_ERROR}${file.size > FLYER_MAX ? ' Try “Reduce file size” when saving the PDF, or export a JPG.' : ''}`);
 			error.hidden = true;
 			remove.checked = false;
-			if (input.files?.[0] !== file) { const list = new DataTransfer(); list.items.add(file); input.files = list.files; }
+			// A new file: the old description was about the old one.
+			if (box.dataset.state === 'file' && file !== current) alt.value = '';
+			if (input.files?.[0] !== file) attach(input, file);
 			thumb.value = '';
+			current = file; currentThumb = null;
 			for (const url of [objectUrl, thumbUrl]) if (url) URL.revokeObjectURL(url);
 			objectUrl = URL.createObjectURL(file); thumbUrl = '';
 			kind = type;
@@ -341,25 +351,26 @@ const today = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', 
 			hold(true);
 			box.querySelector('[data-fly-size]')!.textContent = `${kb(file.size)} · making a preview…`;
 			try {
-				const { pdfFirstPage } = await import('../../../scripts/pdf-thumb.ts');
-				const page = await pdfFirstPage(file, Math.min(1024 * 1024, FILES_MAX - file.size));
+				// pdf.js loads only here, the first time a PDF is picked.
+				const draw = import('../../../scripts/pdf-thumb.ts').then(({ pdfFirstPage }) => pdfFirstPage(file, previewBudget(file.size, otherBytes())));
+				const page = await Promise.race([draw, new Promise<null>((resolve) => setTimeout(() => resolve(null), PREVIEW_WAIT))]);
 				if (mine !== run || !page) return;
-				const list = new DataTransfer(); list.items.add(page); thumb.files = list.files;
+				attach(thumb, page); currentThumb = page;
 				thumbUrl = URL.createObjectURL(page);
 				card(thumbUrl, true, file.name, '');
 				preview(file, type);
 			} catch {
 				// Encrypted or unusual PDFs: no preview, the PDF still attaches.
 			} finally {
-				if (mine === run) box.querySelector('[data-fly-size]')!.textContent = `${kb(file.size)} · uploads when you save`;
-				hold(false);
+				if (mine === run) { box.querySelector('[data-fly-size]')!.textContent = `${kb(file.size)} · uploads when you save`; hold(false); }
 			}
 		};
 		form.addEventListener('click', (event) => {
 			const target = event.target as Element;
 			if (target.closest('[data-fly-pick]')) { input.click(); return; }
 			if (target.closest('[data-fly-remove]')) {
-				run++; input.value = ''; thumb.value = '';
+				run++; input.value = ''; thumb.value = ''; current = null; currentThumb = null;
+				hold(false);
 				remove.checked = hadSaved;
 				box.dataset.state = hadSaved ? 'removed' : 'empty';
 				pv.replaceChildren();
@@ -377,7 +388,7 @@ const today = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', 
 		});
 		input.addEventListener('change', () => void take(input.files?.[0]));
 		alt.addEventListener('input', hints);
-		form.addEventListener('change', (event) => { if ((event.target as Element).matches('[data-an-delivery]')) hints(); });
+		form.addEventListener('change', (event) => { if ((event.target as Element).matches('[data-an-delivery], [data-an-audience]')) hints(); });
 		box.addEventListener('dragover', (event) => { event.preventDefault(); box.classList.add('over'); });
 		box.addEventListener('dragleave', () => box.classList.remove('over'));
 		box.addEventListener('drop', (event) => { event.preventDefault(); box.classList.remove('over'); void take(event.dataTransfer?.files?.[0]); });

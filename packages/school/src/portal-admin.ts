@@ -6,7 +6,7 @@ import { sendEmail } from './email.ts';
 import { routeEmail } from './accounts.ts';
 import type { Result } from './result.ts';
 import { slotTypeLabel } from './tours/model.ts';
-import { dropFlyerBlobs, flyerFromRow, storeFlyerUpload, type AnnouncementFlyer, type FlyerUpload, type StoredFlyer } from './announcement-flyers.ts';
+import { FLYER_TYPE_ERROR, dropFlyerBlobs, flyerFromRow, storeFlyerUpload, type AnnouncementFlyer, type FlyerUpload, type StoredFlyer } from './announcement-flyers.ts';
 export { updateTourSlot, deleteTourSlot, skipTourSeriesDate, deleteTourSeries, type SlotFields } from './tours/slots.ts';
 export { replyToTourRequest, declineTourRequest, acceptProposedHold, getTourRequest, type OpenTourRequest } from './tours/requests.ts';
 
@@ -181,6 +181,8 @@ export async function saveAnnouncement(input: {
 	const alt = input.flyerAlt === undefined ? undefined : input.flyerAlt.replace(/\s+/g, ' ').trim().slice(0, 400) || null;
 	// Store a new flyer before the row points at it; undo that if the row doesn't change.
 	let stored: StoredFlyer | null = null;
+	// An empty file part with a name is a broken upload; with no name, no file was chosen.
+	if (input.flyer && !input.flyer.bytes.byteLength && input.flyer.name) return { ok: false, error: FLYER_TYPE_ERROR };
 	if (input.flyer?.bytes.byteLength) {
 		const outcome = await storeFlyerUpload(input.flyer);
 		if (!outcome.ok) return outcome;

@@ -271,3 +271,45 @@ dbtest('the schema change is additive and idempotent; existing letters have no f
 	assert.equal((await listAnnouncements()).find((item) => item.id === id).flyer, null);
 	assert.equal((await listAdminAnnouncements()).find((item) => item.id === id).flyer, null);
 });
+
+dbtest('the flyer route revalidates: an ETag from the stored key, and 304 without reading the blob again', async (t) => {
+	const { db, dbReady, saveAnnouncement, announcementFlyerResponse } = await school();
+	await dbReady();
+	const made = await saveAnnouncement({ ...base, publish: true, flyer: { bytes: pdf(), name: 'n.pdf', thumb: png() } });
+	t.after(async () => { await db()`delete from announcements where id = ${made.id}`; });
+	const first = await announcementFlyerResponse(made.id, { signedIn: true });
+	const etag = first.headers.get('etag');
+	assert.match(etag, /^"[0-9a-f-]{36}"$/);
+	const again = await announcementFlyerResponse(made.id, { signedIn: true, ifNoneMatch: etag });
+	assert.equal(again.status, 304);
+	assert.equal(again.headers.get('etag'), etag);
+	assert.equal(await again.text(), '');
+	const thumb = await announcementFlyerResponse(made.id, { signedIn: true, thumb: true });
+	assert.notEqual(thumb.headers.get('etag'), etag, 'the preview has its own tag');
+	assert.equal((await announcementFlyerResponse(made.id, { signedIn: true, ifNoneMatch: '"other"' })).status, 200);
+	// Access is still checked first: no 304 for someone who may not see it.
+	assert.equal((await announcementFlyerResponse(made.id, { signedIn: false, ifNoneMatch: etag })).status, 404);
+	await db()`update announcements set status = 'draft' where id = ${made.id}`;
+	assert.equal((await announcementFlyerResponse(made.id, { signedIn: true, ifNoneMatch: etag })).status, 404);
+});
+
+dbtest('an empty file part with a name is an error; no file part is fine', async (t) => {
+	const { db, dbReady, saveAnnouncement } = await school();
+	await dbReady();
+	const empty = await saveAnnouncement({ ...base, publish: false, flyer: { bytes: new Uint8Array(0), name: 'empty.pdf' } });
+	assert.deepEqual(empty, { ok: false, error: 'Flyer must be a PDF, PNG or JPG under 4 MB.' });
+	const none = await saveAnnouncement({ ...base, publish: false, flyer: { bytes: new Uint8Array(0), name: '' } });
+	assert.ok(none.ok);
+	t.after(async () => { await db()`delete from announcements where id = ${none.id}`; });
+});
+
+test('the browser keeps flyer, preview and letter under what a Netlify function accepts', async () => {
+	const { previewBudget, REQUEST_FILES_MAX } = await import('../portal/src/scripts/flyer-budget.ts');
+	// 6 MB request (taken as 6,000,000 bytes, the stricter reading) after Base64 (4/3), less room for headers.
+	assert.ok(REQUEST_FILES_MAX * 4 / 3 <= 5_900_000, 'files after Base64 leave room for the rest');
+	assert.equal(previewBudget(100_000, 1_000), 1024 * 1024, 'small PDFs: the 1 MB preview cap');
+	const big = 4 * MB;
+	const budget = previewBudget(big, 80_000);
+	assert.ok(budget >= 0 && big + budget + 80_000 <= REQUEST_FILES_MAX);
+	assert.equal(previewBudget(big, 2_000_000), 0, 'no room: no preview, the PDF still goes');
+});

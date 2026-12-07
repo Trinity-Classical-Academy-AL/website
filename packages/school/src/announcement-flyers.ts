@@ -71,7 +71,7 @@ export async function dropFlyerBlobs(keys: (string | null | undefined)[]): Promi
  * Announcements page lists (the same rule as listAnnouncements: sent, in the portal, not
  * prospective). Staff preview: any announcement, drafts included.
  */
-export async function announcementFlyerFile(id: string, options: { thumb?: boolean; staff?: boolean } = {}): Promise<{ data: Uint8Array; type: string; name: string } | null> {
+export async function announcementFlyerFile(id: string, options: { thumb?: boolean; staff?: boolean; ifNoneMatch?: string | null } = {}): Promise<{ data: Uint8Array; type: string; name: string; etag: string } | { notModified: true; etag: string } | null> {
 	await dbReady();
 	const rows = options.staff
 		? await db()`select flyer_key, flyer_name, flyer_type, flyer_thumb_key from announcements where id::text = ${id} and flyer_key is not null`
@@ -81,29 +81,35 @@ export async function announcementFlyerFile(id: string, options: { thumb?: boole
 	if (!row) return null;
 	const key = options.thumb ? row.flyer_thumb_key : row.flyer_key;
 	if (!key) return null;
+	// A stored file never changes (a new upload gets a new key), so its key is its tag.
+	const etag = `"${String(key).slice(String(key).indexOf('/') + 1)}"`;
+	if (options.ifNoneMatch && options.ifNoneMatch.split(',').map((tag) => tag.trim().replace(/^W\//, '')).includes(etag)) return { notModified: true, etag };
 	const file = await readFlyerBytes(String(key));
 	if (!file) return null;
 	// The type stored at upload was sniffed; check the bytes again before serving them.
 	const type = sniffAnnouncementFlyer(file.data);
 	if (!type || (options.thumb ? !type.startsWith('image/') : type !== row.flyer_type)) return null;
-	return { data: file.data, type, name: options.thumb ? `${String(row.flyer_name).replace(/\.[^.]*$/, '')}-preview${EXT[type]}` : String(row.flyer_name) };
+	return { etag, data: file.data, type, name: options.thumb ? `${String(row.flyer_name).replace(/\.[^.]*$/, '')}-preview${EXT[type]}` : String(row.flyer_name) };
 }
 
 /**
  * The HTTP answer for a flyer route. No signed-in person, or nothing they may see: 404.
  * Inline, with the sniffed type and a sanitized name; private and never sniffed by the browser.
  */
-export async function announcementFlyerResponse(id: string, viewer: { signedIn: boolean; staff?: boolean; thumb?: boolean }): Promise<Response> {
+export async function announcementFlyerResponse(id: string, viewer: { signedIn: boolean; staff?: boolean; thumb?: boolean; ifNoneMatch?: string | null }): Promise<Response> {
 	const missing = () => new Response('Not found', { status: 404, headers: { 'cache-control': 'private, no-store' } });
 	if (!viewer.signedIn || !id) return missing();
-	const file = await announcementFlyerFile(id, { thumb: viewer.thumb, staff: viewer.staff });
+	const file = await announcementFlyerFile(id, viewer);
 	if (!file) return missing();
+	// Checked again on every view (access can change), but an unchanged file isn't sent twice.
+	if ('notModified' in file) return new Response(null, { status: 304, headers: { etag: file.etag, 'cache-control': 'private, no-cache' } });
 	const name = file.name.replace(/[^\w.\- ]+/g, '') || 'flyer';
 	return new Response(file.data as BodyInit, { headers: {
 		'content-type': file.type,
 		'content-length': String(file.data.byteLength),
 		'content-disposition': `inline; filename="${name}"`,
 		'cache-control': 'private, no-cache',
+		etag: file.etag,
 		'x-content-type-options': 'nosniff',
 	} });
 }

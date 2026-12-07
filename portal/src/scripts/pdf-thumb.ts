@@ -12,10 +12,11 @@ export async function pdfFirstPage(file: File, budget: number): Promise<File | n
 		const pdf = await task.promise;
 		const page = await pdf.getPage(1);
 		const base = page.getViewport({ scale: 1 });
-		const viewport = page.getViewport({ scale: Math.min(2, 900 / base.width) });
+		// At most 900px wide and 2400px tall, so a tall page shrinks rather than gets cut off.
+		const viewport = page.getViewport({ scale: Math.min(2, 900 / base.width, 2400 / base.height) });
 		const canvas = document.createElement('canvas');
 		canvas.width = Math.ceil(viewport.width);
-		canvas.height = Math.min(Math.ceil(viewport.height), 2400);
+		canvas.height = Math.ceil(viewport.height);
 		const context = canvas.getContext('2d');
 		if (!context) return null;
 		context.fillStyle = '#fff';

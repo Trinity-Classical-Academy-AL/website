@@ -94,6 +94,9 @@ test('staff attach a flyer to a draft; families see it only once the letter is p
 	assert.equal(file.headers.get('content-disposition'), 'inline; filename="Night flyer.png"');
 	assert.match(file.headers.get('cache-control'), /private/);
 	assert.deepEqual(file.buffer, png());
+	// Seen before: 304, nothing sent again.
+	const again = await fetch(`${base}/g/announcements/flyer/${id}`, { redirect: 'manual', headers: { cookie: `tca_family_session=${seed.cookies.ada}`, 'if-none-match': file.headers.get('etag') } });
+	assert.equal(again.status, 304);
 
 	// Sent: the composer shows it read-only, and a stale upload is refused.
 	const readOnly = await office(`/admin/announcements/${id}`);

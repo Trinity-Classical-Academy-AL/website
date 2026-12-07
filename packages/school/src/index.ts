@@ -108,7 +108,8 @@ export type { NotificationCategory, SignInEmail } from './accounts.ts';
 export { EMAIL_BODY_CAP, FORMALOO_APPLY_URL, interviewRequestUrl, notifyStaff, portalOrigin, recordEmail, sendEmail, siteOrigin, staffNotifyEmail } from './email.ts';
 export { DIRECT_EMAILS, STAFF_ALERTS, TEST_PREFIX, UNLABELED, directEmailKeys, type DirectEmailKind, type StaffAlertKind } from './email-kinds.ts';
 export { AUDIT_MAX, AUDIT_PAGE, AUDIT_RANGES, AUDIT_RESULTS, UNLABELED_FILTER, auditResult, auditResultInfo, emailLabel, emailLogSummary, getEmailLogEntry, listEmailLog, loggedTemplates, parseAuditFilters, reasonLabel, resendDashboardUrl, resendStatus, templateVolume, type AuditEntry, type AuditFilters, type AuditRow, type AuditSummary } from './email-audit.ts';
-export { readFlyerBytes, readLegacyJson, saveFlyerBytes } from './flyers.ts';
+export { UPLOAD_MAX_BYTES, deleteFlyerBytes, readFlyerBytes, readLegacyJson, saveFlyerBytes } from './flyers.ts';
+export { ANNOUNCEMENT_FLYER_MAX, ANNOUNCEMENT_THUMB_MAX, FLYER_TYPE_ERROR, announcementFlyerFile, announcementFlyerResponse, flyerFileName, sniffAnnouncementFlyer, storeFlyerUpload, type AnnouncementFlyer, type FlyerUpload } from './announcement-flyers.ts';
 export { logPortalEvent } from './log.ts';
 export {
 	deleteSchoolDocument,

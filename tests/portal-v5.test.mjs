@@ -4,7 +4,7 @@ import test from 'node:test';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
-test('tours are calendar items in a side sheet, once or weekly, with published capacity and a 10 MB flyer limit', () => {
+test('tours are calendar items in a side sheet, once or weekly, with published capacity and a 4 MB flyer limit (a Netlify function takes ~4.5 MB of file)', () => {
 	const tours = read('portal/src/pages/admin/calendar.astro') + read('portal/src/components/pages/calendar/ItemFields.astro');
 	const sheet = read('portal/src/components/ui/Sheet.astro');
 	const css = read('portal/public/css/portal.css');
@@ -22,7 +22,7 @@ test('tours are calendar items in a side sheet, once or weekly, with published c
 	assert.match(css, /\.ssheet\{/);
 	assert.match(schema, /published boolean/);
 	assert.match(schema, /prospect_children/);
-	assert.match(defaults, /10 \* 1024 \* 1024/);
+	assert.match(defaults, /4 \* 1024 \* 1024/);
 });
 
 test('the banner editor keeps the popup fields and the design validation copy', () => {
@@ -32,7 +32,7 @@ test('the banner editor keeps the popup fields and the design validation copy', 
 	assert.match(page, /Open the flyer popup/);
 	assert.match(page, /name="rsvpUrl"/);
 	assert.match(page, /Banner saved\. Live on the website now\./);
-	assert.match(page, /10 MB/);
+	assert.match(page, /4 MB/);
 	assert.match(validation, /Shorten to 120 characters or fewer\./);
 	assert.match(validation, /Stop date is before the start date\./);
 });

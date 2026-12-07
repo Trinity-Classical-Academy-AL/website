@@ -6,6 +6,7 @@ import { sendEmail } from './email.ts';
 import { routeEmail } from './accounts.ts';
 import type { Result } from './result.ts';
 import { slotTypeLabel } from './tours/model.ts';
+import { dropFlyerBlobs, flyerFromRow, storeFlyerUpload, type AnnouncementFlyer, type FlyerUpload, type StoredFlyer } from './announcement-flyers.ts';
 export { updateTourSlot, deleteTourSlot, skipTourSeriesDate, deleteTourSeries, type SlotFields } from './tours/slots.ts';
 export { replyToTourRequest, declineTourRequest, acceptProposedHold, getTourRequest, type OpenTourRequest } from './tours/requests.ts';
 
@@ -90,12 +91,14 @@ export type AnnouncementRow = {
 	signedBy: string;
 	sentAt: string;
 	createdAt: string;
+	flyer: AnnouncementFlyer | null;
 };
 
 export async function listAdminAnnouncements(): Promise<AnnouncementRow[]> {
 	await dbReady();
 	const rows = await db()`
-		select id, title, body, audience, status, emailed, in_portal, mailed, sign_off, signed_by, sent_at, created_at
+		select id, title, body, audience, status, emailed, in_portal, mailed, sign_off, signed_by, sent_at, created_at,
+			flyer_key, flyer_name, flyer_type, flyer_size, flyer_alt, flyer_thumb_key
 		from announcements order by created_at desc
 	`;
 	return rows.map((row) => ({
@@ -111,6 +114,7 @@ export async function listAdminAnnouncements(): Promise<AnnouncementRow[]> {
 		signedBy: String(row.signed_by || 'Trinity Classical Academy'),
 		sentAt: row.sent_at ? new Date(row.sent_at as string | Date).toISOString() : '',
 		createdAt: row.created_at ? new Date(row.created_at as string | Date).toISOString() : '',
+		flyer: flyerFromRow(row),
 	}));
 }
 
@@ -156,6 +160,11 @@ export async function saveAnnouncement(input: {
 	inPortal?: boolean;
 	signOff?: string;
 	signedBy?: string;
+	/** A new flyer (replaces any current one). Drafts only, like removeFlyer and flyerAlt. */
+	flyer?: FlyerUpload | null;
+	removeFlyer?: boolean;
+	/** The flyer's description for screen readers (optional). */
+	flyerAlt?: string;
 }): Promise<Result<{ id: string; mailed: number }>> {
 	await dbReady();
 	const title = input.title.trim().slice(0, 160);
@@ -169,34 +178,67 @@ export async function saveAnnouncement(input: {
 	const signedBy = (input.signedBy ?? '').trim().slice(0, 200) || 'Trinity Classical Academy';
 	if (!inPortal && !input.emailIt) return { ok: false, error: 'Choose where it goes: the portal, email, or both.' };
 	const id = input.id || randomUUID();
+	const alt = input.flyerAlt === undefined ? undefined : input.flyerAlt.replace(/\s+/g, ' ').trim().slice(0, 400) || null;
+	// Store a new flyer before the row points at it; undo that if the row doesn't change.
+	let stored: StoredFlyer | null = null;
+	if (input.flyer?.bytes.byteLength) {
+		const outcome = await storeFlyerUpload(input.flyer);
+		if (!outcome.ok) return outcome;
+		stored = outcome;
+	}
+	const added = stored ? [stored.key, stored.thumbKey] : [];
+	let replaced: (string | null)[] = [];
 	// Decide from what's stored, not from the form: a stale tab must not re-publish (and re-email)
 	// a sent announcement, and Save draft must not pull a sent one back to draft.
 	let sendEmail = false;
-	if (input.id) {
-		const outcome = await db().begin(async (tx) => {
-			const [prev] = await tx`select status, emailed from announcements where id = ${id} for update`;
-			if (!prev) return 'missing' as const;
-			const wasSent = String(prev.status) === 'sent';
-			const status = wasSent || input.publish ? 'sent' : 'draft';
-			// A sent announcement emails at most once: only when it was never emailed and staff now ask for it.
-			sendEmail = status === 'sent' && input.emailIt && !(wasSent && prev.emailed === true);
-			const emailed = wasSent ? prev.emailed === true || sendEmail : input.emailIt;
-			await tx`
-				update announcements
-				set title = ${title}, body = ${body}, audience = ${audience}, status = ${status}, in_portal = ${inPortal}, sign_off = ${signOff}, signed_by = ${signedBy},
-					emailed = ${emailed}, sent_at = case when ${!wasSent && status === 'sent'}::boolean then now() else sent_at end
-				where id = ${id}
+	try {
+		if (input.id) {
+			const outcome = await db().begin(async (tx) => {
+				const [prev] = await tx`select status, emailed, flyer_key, flyer_thumb_key from announcements where id = ${id} for update`;
+				if (!prev) return 'missing' as const;
+				const wasSent = String(prev.status) === 'sent';
+				// A sent letter keeps the flyer families already have.
+				if (wasSent && (stored || input.removeFlyer)) return 'locked' as const;
+				const status = wasSent || input.publish ? 'sent' : 'draft';
+				// A sent announcement emails at most once: only when it was never emailed and staff now ask for it.
+				sendEmail = status === 'sent' && input.emailIt && !(wasSent && prev.emailed === true);
+				const emailed = wasSent ? prev.emailed === true || sendEmail : input.emailIt;
+				await tx`
+					update announcements
+					set title = ${title}, body = ${body}, audience = ${audience}, status = ${status}, in_portal = ${inPortal}, sign_off = ${signOff}, signed_by = ${signedBy},
+						emailed = ${emailed}, sent_at = case when ${!wasSent && status === 'sent'}::boolean then now() else sent_at end
+					where id = ${id}
+				`;
+				if (!wasSent) {
+					if (stored) {
+						await tx`update announcements set flyer_key = ${stored.key}, flyer_name = ${stored.name}, flyer_type = ${stored.type}, flyer_size = ${stored.size}, flyer_thumb_key = ${stored.thumbKey}, flyer_alt = ${alt ?? null} where id = ${id}`;
+						replaced = [prev.flyer_key, prev.flyer_thumb_key];
+					} else if (input.removeFlyer) {
+						await tx`update announcements set flyer_key = null, flyer_name = null, flyer_type = null, flyer_size = null, flyer_thumb_key = null, flyer_alt = null where id = ${id}`;
+						replaced = [prev.flyer_key, prev.flyer_thumb_key];
+					} else if (alt !== undefined) {
+						await tx`update announcements set flyer_alt = case when flyer_key is null then null else ${alt} end where id = ${id}`;
+					}
+				}
+				return 'ok' as const;
+			});
+			if (outcome === 'missing' || outcome === 'locked') await dropFlyerBlobs(added);
+			if (outcome === 'missing') return { ok: false, error: 'That announcement was deleted. Start a new one.' };
+			if (outcome === 'locked') return { ok: false, error: 'This letter was already sent, so its flyer can’t change.' };
+			await dropFlyerBlobs(replaced);
+		} else {
+			const status = input.publish ? 'sent' : 'draft';
+			sendEmail = input.publish && input.emailIt;
+			await db()`
+				insert into announcements (id, title, body, audience, status, emailed, in_portal, sign_off, signed_by, sent_at,
+					flyer_key, flyer_name, flyer_type, flyer_size, flyer_thumb_key, flyer_alt)
+				values (${id}, ${title}, ${body}, ${audience}, ${status}, ${input.emailIt}, ${inPortal}, ${signOff}, ${signedBy}, ${input.publish ? new Date().toISOString() : null}::timestamptz,
+					${stored?.key ?? null}, ${stored?.name ?? null}, ${stored?.type ?? null}, ${stored?.size ?? null}, ${stored?.thumbKey ?? null}, ${stored ? alt ?? null : null})
 			`;
-			return 'ok' as const;
-		});
-		if (outcome === 'missing') return { ok: false, error: 'That announcement was deleted. Start a new one.' };
-	} else {
-		const status = input.publish ? 'sent' : 'draft';
-		sendEmail = input.publish && input.emailIt;
-		await db()`
-			insert into announcements (id, title, body, audience, status, emailed, in_portal, sign_off, signed_by, sent_at)
-			values (${id}, ${title}, ${body}, ${audience}, ${status}, ${input.emailIt}, ${inPortal}, ${signOff}, ${signedBy}, ${input.publish ? new Date().toISOString() : null}::timestamptz)
-		`;
+		}
+	} catch (error) {
+		await dropFlyerBlobs(added);
+		throw error;
 	}
 	let mailed = 0;
 	if (sendEmail) {
@@ -227,7 +269,8 @@ export async function sendAnnouncementPreview(input: { title: string; body: stri
 
 export async function deleteAnnouncement(id: string): Promise<void> {
 	await dbReady();
-	await db()`delete from announcements where id = ${id} and status = 'draft'`;
+	const rows = await db()`delete from announcements where id::text = ${id} and status = 'draft' returning flyer_key, flyer_thumb_key`;
+	await dropFlyerBlobs(rows.flatMap((row) => [row.flyer_key, row.flyer_thumb_key]));
 }
 
 export async function saveStudent(input: { familyId: string; id?: string; name: string; grade: string; teacher: string }): Promise<Result<{ id: string }>> {

@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { getStore } from '@netlify/blobs';
@@ -9,6 +9,12 @@ import { getStore } from '@netlify/blobs';
  * The admin site must set FLYER_SITE_ID and FLYER_BLOB_TOKEN to that same website store.
  * Local dev (ADMISSIONS_STORE=file, or no Netlify context) uses .data/admissions.
  */
+
+/**
+ * Largest file an upload form may send. Uploads are posted through a Netlify function,
+ * which takes 6 MB per request after Base64 (about 4.5 MB of file), with the other fields.
+ */
+export const UPLOAD_MAX_BYTES = 4 * 1024 * 1024;
 
 const FLYER_KEY = /^(flyer|doc)\/[0-9a-f-]{36}$/i;
 
@@ -87,6 +93,16 @@ export async function readFlyerBytes(key: string): Promise<{ data: Uint8Array; c
 		contentType: typeof metadata.contentType === 'string' ? metadata.contentType : 'application/octet-stream',
 		name: typeof metadata.name === 'string' ? metadata.name : 'flyer',
 	};
+}
+
+/** Remove stored bytes (best effort for callers: they log and move on). Unknown keys are ignored. */
+export async function deleteFlyerBytes(key: string): Promise<void> {
+	if (!FLYER_KEY.test(key)) return;
+	if (useFileStore()) {
+		await rm(join(fileRoot(), `${key.replaceAll('/', '__')}.json`), { force: true });
+		return;
+	}
+	await blobStore().delete(key);
 }
 
 export async function readLegacyJson<T>(key: string): Promise<T | null> {

@@ -2,7 +2,7 @@ import type { AstroGlobal } from 'astro';
 import { runActions, toastFrom } from '../actions.ts';
 import { csrfToken } from '../security.ts';
 import {
-	AUDIENCES, CALENDAR_TYPES, CAMPUS, FALLBACK_TOUR_TIME, TYPE_DEFAULTS, defaultTourTime, addTourSlot, staffCancelHold, calendarPeople, chicagoToday, deleteEvent, deleteTourSeries, deleteTourSeriesFrom, deleteTourSlot, skipTourSeriesDate, listCalendar, listSeries, listSignups, saveCalendarEvent, saveFlyerBytes, saveSeries, updateTourSlot,
+	AUDIENCES, CALENDAR_TYPES, CAMPUS, FALLBACK_TOUR_TIME, TYPE_DEFAULTS, defaultTourTime, addTourSlot, staffCancelHold, calendarPeople, chicagoToday, deleteEvent, deleteTourSeries, deleteTourSeriesFrom, deleteTourSlot, skipTourSeriesDate, listCalendar, listSeries, listSignups, saveCalendarEvent, saveFlyerBytes, UPLOAD_MAX_BYTES, saveSeries, updateTourSlot,
 	adoptIntoSeries, createEventSeries, deleteEventOccurrence, deleteEventSeriesFrom, detachEventOccurrence, detachSeriesOccurrence, getEventSeries, restoreEventSeriesDate, splitSeries, updateEventSeries, updateEventSeriesFrom,
 	type CalendarItem, type CalendarType, type ScheduleSeries,
 } from '@tca/school';
@@ -44,7 +44,7 @@ async function calendarActions(Astro: AstroGlobal, after: { saved: (date: string
 			const image = form.get('image');
 			if (image instanceof File && image.size) {
 				if (!/^image\/(png|jpeg|webp|gif)$/.test(image.type)) return { error: 'Choose a JPG, PNG, WebP or GIF photo.' };
-				if (image.size > 10 * 1024 * 1024) return { error: 'Photos must be 10 MB or smaller.' };
+				if (image.size > UPLOAD_MAX_BYTES) return { error: 'Photos must be 4 MB or smaller.' };
 				imageKey = (await saveFlyerBytes(new Uint8Array(await image.arrayBuffer()), { name: image.name, contentType: image.type })).key;
 			}
 			const template = {

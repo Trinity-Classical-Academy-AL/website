@@ -1,5 +1,6 @@
 ---
 import EmptyState from '../../components/ui/EmptyState.astro';
+import LetterFlyer from '../../components/LetterFlyer.astro';
 import PortalLayout from '../../layouts/PortalLayout.astro';
 import { listAnnouncements, markAnnouncementRead } from '@tca/school';
 
@@ -31,6 +32,7 @@ const longDate = (iso: string) => new Intl.DateTimeFormat('en-US', { month: 'lon
 				<h2 class="letter-title">{focus.title}</h2>
 				<p class="letter-greet">Dear Trinity families,</p>
 				<div class="letter-body" set:html={focus.body} />
+				<LetterFlyer flyer={focus.flyer} src={`/g/announcements/flyer/${focus.id}`} />
 				<footer class="letter-sign"><p>{focus.signOff}</p><p class="letter-from">{focus.signedBy}</p></footer>
 			</article>
 		</div>

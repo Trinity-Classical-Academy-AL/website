@@ -23,7 +23,8 @@ export const TOUR_DEFAULTS = {
 	whatToExpect:
 		'A walk through our classrooms with a member of the faculty, and time for your questions about admissions, the cohort model, and tuition.',
 	bannerTextMax: 120,
-	flyerMaxBytes: 10 * 1024 * 1024,
+	// Uploads go through a Netlify function: 6 MB per request, Base64-encoded, so about 4.5 MB of file.
+	flyerMaxBytes: 4 * 1024 * 1024,
 	/** Staff cookie length on the admin host. The portal uses its own 30-day family session. */
 	sessionDays: 14,
 	notifyWebhookEnv: 'SCHOOL_NOTIFY_WEBHOOK_URL',

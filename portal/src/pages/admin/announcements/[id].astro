@@ -272,6 +272,9 @@ const today = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', 
 		return node;
 	};
 	const flyerNote = (delivery: string, audience: string) => audience === 'prospective' ? 'Letters to prospective families aren’t on the portal, so they won’t see the flyer.' : delivery === 'email' ? 'Email only letters aren’t on the portal, so families won’t see the flyer. Choose Portal + email to include it.' : 'The email doesn’t include the flyer. Families see it on the portal letter.';
+	// One listener for every composer form (window capture runs before the enhanced submit reads the form).
+	const beforeSubmit = new WeakMap<HTMLFormElement, () => void>();
+	window.addEventListener('submit', (event) => beforeSubmit.get(event.target as HTMLFormElement)?.(), true);
 	const bindFlyer = (form: HTMLFormElement) => {
 		const box = form.querySelector<HTMLElement>('[data-fly]');
 		if (!box || form.dataset.flyerBound) return;
@@ -339,7 +342,7 @@ const today = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', 
 			error.hidden = true;
 			remove.checked = false;
 			// A new file: any description was about another file.
-			if (file !== current) alt.value = '';
+			if (!current || file.name !== current.name || file.size !== current.size || file.lastModified !== current.lastModified) alt.value = '';
 			if (input.files?.[0] !== file) attach(input, file);
 			thumb.value = '';
 			current = file; currentThumb = null;
@@ -357,7 +360,9 @@ const today = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', 
 				// pdf.js loads only here, the first time a PDF is picked.
 				const stop = new AbortController();
 				const draw = import('../../../scripts/pdf-thumb.ts').then(({ pdfFirstPage }) => pdfFirstPage(file, previewBudget(file.size, otherBytes()), stop.signal));
-				const page = await Promise.race([draw, new Promise<null>((resolve) => setTimeout(() => { stop.abort(); resolve(null); }, PREVIEW_WAIT))]);
+				let timer = 0;
+				const page = await Promise.race([draw, new Promise<null>((resolve) => { timer = window.setTimeout(() => { stop.abort(); resolve(null); }, PREVIEW_WAIT); })]);
+				clearTimeout(timer);
 				if (mine !== run || !page) return;
 				attach(thumb, page); currentThumb = page;
 				thumbUrl = URL.createObjectURL(page);
@@ -395,10 +400,12 @@ const today = new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', 
 		});
 		input.addEventListener('change', () => void take(input.files?.[0]));
 		// Text typed after the preview was made counts too: drop the preview if the request would be too big.
-		window.addEventListener('submit', (event) => {
-			if (event.target !== form || !current || !currentThumb) return;
-			if (previewBudget(current.size, otherBytes()) < currentThumb.size) { thumb.value = ''; currentThumb = null; }
-		}, true);
+		beforeSubmit.set(form, () => {
+			if (!current || !currentThumb || previewBudget(current.size, otherBytes()) >= currentThumb.size) return;
+			thumb.value = ''; currentThumb = null;
+			card('', true, current.name, `${kb(current.size)} · uploads when you save`);
+			preview(current, 'application/pdf');
+		});
 		alt.addEventListener('input', hints);
 		form.addEventListener('change', (event) => { if ((event.target as Element).matches('[data-an-delivery], [data-an-audience]')) hints(); });
 		box.addEventListener('dragover', (event) => { event.preventDefault(); box.classList.add('over'); });

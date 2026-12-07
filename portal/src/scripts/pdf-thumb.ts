@@ -7,7 +7,9 @@ GlobalWorkerOptions.workerSrc = workerSrc;
 
 /** Page 1 at up to 900px wide: PNG if it fits the budget, else JPEG, else null. */
 export async function pdfFirstPage(file: File, budget: number, signal?: AbortSignal): Promise<File | null> {
-	const task = getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
+	const data = new Uint8Array(await file.arrayBuffer());
+	if (signal?.aborted) return null;
+	const task = getDocument({ data });
 	// The composer gave up waiting: stop the worker too.
 	signal?.addEventListener('abort', () => void task.destroy(), { once: true });
 	try {

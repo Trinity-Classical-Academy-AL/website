@@ -11,7 +11,8 @@ function bindPreviews() {
 		const badge = scope.querySelector('[data-banner-node="pv-badge"]');
 		const pv = scope.querySelector('[data-banner-node="pv"]');
 		const enabled = scope.querySelector('[name=enabled]');
-		const limit = 10 * 1024 * 1024;
+		// A Netlify function takes about 4.5 MB of file per request; the server checks this too.
+		const limit = 4 * 1024 * 1024;
 		function paint() {
 			if (!text || !count || !preview) return;
 			preview.textContent = text.value || 'Your banner text appears here';
@@ -88,7 +89,7 @@ function bindFlyer(scope: HTMLElement, limit: number) {
 	const take = (file: File | undefined) => {
 		if (!file) return;
 		if (!/^(image\/(png|jpeg|webp)|application\/pdf)$/.test(file.type)) return fail(`${file.name} isn’t a JPG, PNG, WebP or PDF.`);
-		if (file.size > limit) return fail(`${file.name} is too large. Files must be 10 MB or smaller.`);
+		if (file.size > limit) return fail(`${file.name} is too large. Files must be 4 MB or smaller.`);
 		if (error) error.hidden = true;
 		if (save) save.disabled = false;
 		remove.checked = false;

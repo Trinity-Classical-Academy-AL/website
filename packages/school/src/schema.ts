@@ -514,6 +514,14 @@ alter table announcements add column if not exists mailed integer not null defau
 -- Letters can be signed by anyone: a closing line and a signer (a person, the board…).
 alter table announcements add column if not exists sign_off text not null default 'Warmly,';
 alter table announcements add column if not exists signed_by text not null default 'Trinity Classical Academy';
+-- One optional flyer per letter (PDF, PNG or JPG in Netlify Blobs; see announcement-flyers.ts). Null = no flyer.
+-- flyer_type is the sniffed type; flyer_thumb_key is a PNG/JPEG of a PDF's first page, made in the staff browser.
+alter table announcements add column if not exists flyer_key text;
+alter table announcements add column if not exists flyer_name text;
+alter table announcements add column if not exists flyer_type text;
+alter table announcements add column if not exists flyer_size integer;
+alter table announcements add column if not exists flyer_alt text;
+alter table announcements add column if not exists flyer_thumb_key text;
 alter table family_emails add column if not exists label text not null default '';
 
 alter table events add column if not exists ends_at timestamptz;

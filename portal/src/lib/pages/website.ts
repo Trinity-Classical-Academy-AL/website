@@ -44,7 +44,7 @@ export async function loadWebsite(Astro: AstroGlobal, family: NonNullable<AstroG
 			if (form.get('removeFlyer') === 'yes') flyer = null;
 			const file = form.get('flyer');
 			if (file instanceof File && file.size > 0) {
-				if (file.size > TOUR_DEFAULTS.flyerMaxBytes) flyerError = `${file.name} is too large. Files must be 10 MB or smaller.`;
+				if (file.size > TOUR_DEFAULTS.flyerMaxBytes) flyerError = `${file.name} is too large. Files must be 4 MB or smaller.`;
 				else {
 					const bytes = new Uint8Array(await file.arrayBuffer());
 					const contentType = sniffFlyer(bytes, file.type);

@@ -1,4 +1,5 @@
 import { CAMPUS } from './campus.ts';
+import { flyerFromRow } from './announcement-flyers.ts';
 import { sendTemplate } from './email-catalog.ts';
 import { richTextToPlain, sanitizeRichText } from './rich-text.ts';
 import type { Result } from './result.ts';
@@ -667,12 +668,13 @@ export async function listStudents(familyId: string) {
 export async function listAnnouncements(reader = '') {
 	await dbReady();
 	const who = reader.trim().toLowerCase();
-	const rows = await db()`select a.id, a.title, a.body, a.created_at, a.sign_off, a.signed_by,
+	const rows = await db()`select a.id, a.title, a.body, a.created_at, a.sign_off, a.signed_by, a.flyer_key, a.flyer_name, a.flyer_type, a.flyer_size, a.flyer_alt, a.flyer_thumb_key,
 			(${who} <> '' and a.created_at > coalesce((select (value #>> '{}')::timestamptz from settings where key = 'announcement_reads_since'), now())
 				and not exists (select 1 from announcement_reads r where r.announcement_id = a.id and r.reader = ${who})) as unread
 		from announcements a where a.status = 'sent' and a.in_portal and a.audience not in ('prospective') order by a.created_at desc`;
+	// (announcementFlyerFile serves flyers by this same rule; keep the two in step.)
 	// body: safe rich text (older plain-text bodies become paragraphs); text: for previews.
-	return rows.map((row) => ({ id: String(row.id), title: String(row.title), body: sanitizeRichText(String(row.body)), text: richTextToPlain(String(row.body)), createdAt: iso(row.created_at), signOff: String(row.sign_off || 'Warmly,'), signedBy: String(row.signed_by || 'Trinity Classical Academy'), unread: Boolean(row.unread) }));
+	return rows.map((row) => ({ id: String(row.id), title: String(row.title), body: sanitizeRichText(String(row.body)), text: richTextToPlain(String(row.body)), createdAt: iso(row.created_at), signOff: String(row.sign_off || 'Warmly,'), signedBy: String(row.signed_by || 'Trinity Classical Academy'), unread: Boolean(row.unread), flyer: flyerFromRow(row) }));
 }
 
 /** This person opened the announcement. */

@@ -76,3 +76,5 @@ jobs:
           node tests/e2e/emails-audit.playwright.mjs
           node tests/e2e/page-actions.request.mjs
           node tests/e2e/signin-redirect.request.mjs
+          node tests/e2e/announcement-flyers.request.mjs
+          node tests/e2e/announcement-flyers.playwright.mjs

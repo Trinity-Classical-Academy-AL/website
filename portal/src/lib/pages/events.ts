@@ -2,7 +2,7 @@ import type { AstroGlobal } from 'astro';
 import { runActions, toastFrom, fieldErrorMessage } from '../actions.ts';
 import { csrfToken } from '../security.ts';
 import { parseClock, parseUsDate } from '../fields.ts';
-import { chicagoInputToIso, eventRsvpTotals, eventRsvps, deleteEvent, listEvents, saveEvent, saveFlyerBytes } from '@tca/school';
+import { chicagoInputToIso, eventRsvpTotals, eventRsvps, deleteEvent, listEvents, saveEvent, saveFlyerBytes, UPLOAD_MAX_BYTES } from '@tca/school';
 
 /** Load data, run the existing actions, then derive the page's render model. */
 export async function loadEvents(Astro: AstroGlobal, family: NonNullable<AstroGlobal['locals']['family']>) {
@@ -32,7 +32,7 @@ export async function loadEvents(Astro: AstroGlobal, family: NonNullable<AstroGl
 				let flyerKey = '';
 				let flyerName = '';
 				if (file instanceof File && file.size) {
-					if (file.size > 10 * 1024 * 1024) error = 'Files must be 10 MB or smaller.';
+					if (file.size > UPLOAD_MAX_BYTES) error = `${file.name} is too large. Files must be 4 MB or smaller.`;
 					else {
 						const saved = await saveFlyerBytes(new Uint8Array(await file.arrayBuffer()), { name: file.name, contentType: file.type || 'image/jpeg' });
 						flyerKey = saved.key;

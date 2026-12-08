@@ -2,7 +2,8 @@
 import SignLayout from '../layouts/SignLayout.astro';
 import { PasswordField } from '../components/PasswordField.tsx';
 import { FAMILY_COOKIE, FAMILY_SESSION_DAYS, finishPortalSetup, issueFamilySession, portalTokenLive } from '@tca/school';
-import { csrfOk, csrfToken, landingAfterAuth, rememberNext } from '../lib/security.ts';
+import { csrfOk, csrfToken, rememberNext } from '../lib/security.ts';
+import { signInLanding } from '../lib/landing.ts';
 
 export const prerender = false;
 
@@ -38,7 +39,7 @@ if (Astro.request.method === 'POST') {
 		});
 		// The verification token carries the return even if email opens in another browser.
 		rememberNext(Astro.cookies, secure, live.next);
-		const landing = landingAfterAuth(Astro.cookies, family.roles, family.email);
+		const landing = await signInLanding(Astro.cookies, family.id, family.email);
 		const url = new URL(landing, Astro.url.origin);
 		if (landing === '/home') url.searchParams.set('welcome', '1');
 		return Astro.redirect(url.href, 303);

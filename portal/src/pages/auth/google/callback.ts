@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import { FAMILY_COOKIE, FAMILY_SESSION_DAYS, issueFamilySession, linkGoogleAccount, readFamilyId, signInWithGoogle } from '@tca/school';
-import { landingAfterAuth, consumeGoogleState, rememberNext } from '../../../lib/security.ts';
+import { consumeGoogleState, rememberNext } from '../../../lib/security.ts';
+import { signInLanding } from '../../../lib/landing.ts';
 
 export const prerender = false;
 
@@ -46,6 +47,6 @@ export const GET: APIRoute = async ({ url, cookies, redirect, request }) => {
 		maxAge: FAMILY_SESSION_DAYS * 86400,
 	});
 	rememberNext(cookies, url.protocol === 'https:', state.next || '');
-	// Keep the OAuth code/state query out of the destination on Netlify.
-	return redirect(new URL(landingAfterAuth(cookies, family.roles, family.sessionEmail), url.origin).href, 303);
+	// The person's own access picks the page (lib/landing.ts). Keep the OAuth code/state query out of the destination on Netlify.
+	return redirect(new URL(await signInLanding(cookies, family.id, family.sessionEmail), url.origin).href, 303);
 };

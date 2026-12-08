@@ -1,4 +1,5 @@
 import type { AstroGlobal } from 'astro';
+import { boardActions } from '../board-access.ts';
 import { runActions, redirectOnSuccess, toastFrom } from '../actions.ts';
 import { csrfToken } from '../security.ts';
 import {
@@ -27,7 +28,7 @@ export async function loadFamily(Astro: AstroGlobal, family: NonNullable<AstroGl
 	// The Add child / Edit child sheet's last post, so an error reopens it with what was typed.
 	let childDraft = null as ChildDraft | null, childFailed = false;
 	const viewer = { email: by, roles: Astro.locals.roles ?? [] };
-	const actionResult = await runActions(Astro, {
+	const actionResult = await runActions(Astro, boardActions(Astro.locals.roles ?? [], {
 		...nextStepActions(Astro, by),
 		...noteChangeActions(viewer, () => self, subject.id),
 		...contactedActions(Astro, by, () => `${self}?contacted=1`),
@@ -78,7 +79,7 @@ export async function loadFamily(Astro: AstroGlobal, family: NonNullable<AstroGl
 			}
 			return { redirect: self };
 		},
-	});
+	}, '/admin/families/[id]'));
 	if ('redirect' in actionResult) return Astro.redirect(actionResult.redirect, actionResult.status);
 
 	const [students, emails, kids, tours, requests, accounts, inquiries, signups, householdName, activity] = await Promise.all([

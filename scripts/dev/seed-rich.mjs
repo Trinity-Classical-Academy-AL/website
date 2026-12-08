@@ -66,9 +66,12 @@ export async function seedRich({ empty = false, ifEmpty = false } = {}) {
     for (const [role, account] of Object.entries(DEV_ACCOUNTS)) {
       const id = fixtureId(role);
       await insert('families', { id, ...account, password_hash: passwordHash, email_verified_at: new Date(), first_name: account.name.split(' ')[0], last_name: account.name.split(' ')[1] });
-      await insert('family_emails', { id: fixtureId(`${role}-email`), family_id: id, email: account.email, password_hash: passwordHash, verified_at: new Date(), is_primary: true, roles: account.roles.filter((r) => ['staff', 'admin'].includes(r)).concat(role === 'admin' ? ['super_admin', 'developer'] : []) });
+      await insert('family_emails', { id: fixtureId(`${role}-email`), family_id: id, email: account.email, password_hash: passwordHash, verified_at: new Date(), is_primary: true, roles: account.roles.filter((r) => ['staff', 'admin', 'board'].includes(r)).concat(role === 'admin' ? ['super_admin', 'developer'] : []) });
       for (const category of ['announcements', 'tours', 'admin']) await insert('notification_routes', {family_id: id, category, email: account.email});
     }
+    // The dev board account is on the board list (fake, example.com), so it shows on the schedule.
+    // board_members isn't in the truncate above (a reseed keeps the rotation), so this is idempotent.
+    await tx`insert into board_members (id, email, name, created_by) values (${fixtureId('board-member')}, ${DEV_ACCOUNTS.board.email}, ${DEV_ACCOUNTS.board.name}, 'dev-seed') on conflict (email) do nothing`;
     if (empty) return;
     for (const [key, name, email, roles] of [
       ['reed', 'Thomas Reed', 'reed@example.com', ['guardian']],

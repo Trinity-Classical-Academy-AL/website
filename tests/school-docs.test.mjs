@@ -269,6 +269,7 @@ test('only admins change documents; staff comment; families read published famil
 	assert.match(list2, /inReadingList\(\{ kind: 'page', audience: doc\.audience \}, viewer\)/);
 	// Admin › Documents creates written documents too, admins only (the /admin middleware gate).
 	assert.match(read('portal/src/lib/pages/documents.ts'), /'new-document': async \(form\) => \{\n\t\t\tconst outcome = await createDoc\(/);
-	assert.match(middleware, /if \(path\.startsWith\('\/admin'\) && !adminSession\) return context\.redirect\('\/no-access'\)/);
+	// Board-only sessions are let through only for what lib/board-access.ts allows (tests/board-role.test.mjs).
+	assert.match(middleware, /if \(path\.startsWith\('\/admin'\) && !adminSession && !\(boardSession && adminPath\)\) return context\.redirect\('\/no-access'\)/);
 	assert.doesNotMatch(read('packages/school/src/school-docs.ts'), /sendEmail|sendTemplate|notifyStaff|notifyDocument/, 'nothing in school-docs sends email (only the opt-in at publish, in the page)');
 });

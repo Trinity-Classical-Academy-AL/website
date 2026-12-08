@@ -91,7 +91,7 @@ document.addEventListener('astro:page-load', () => {
   // Persisted markup must follow the new route, including query-string tab navigation.
   const current = document.querySelector('[data-portal-current]')?.getAttribute('data-portal-current');
   document.querySelectorAll<HTMLAnchorElement>('[data-portal-sidebar] .nav a').forEach(link => {
-    const active = link.pathname === current || (link.dataset.match ?? '').split(' ').includes(current ?? '');
+    const active = !!current && (link.pathname === current || (link.dataset.match ?? '').split(' ').includes(current));
     link.classList.toggle('on', active);
     if (active) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');

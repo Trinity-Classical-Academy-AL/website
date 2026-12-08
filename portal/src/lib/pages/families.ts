@@ -8,6 +8,7 @@ import {
 } from '@tca/school';
 import { newTour, tourRequestActions, withParams } from './tour-request.ts';
 import { ACTION_KEYS, STEP_KEYS, canProposeTour, nextStep, type NextStep, type StepKey } from '../next-step.ts';
+import { boardActions } from '../board-access.ts';
 import { runActions } from '../actions.ts';
 import { csrfToken } from '../security.ts';
 
@@ -313,7 +314,7 @@ export async function loadFamilyDirectory(Astro: AstroGlobal, family: NonNullabl
 	const tourDraft: Record<string, string> = {};
 	let childDraft = null as ChildDraft | null, childFailed = false;
 	const viewer: NoteActor = { email: by, roles: Astro.locals.roles ?? [] };
-	const result = await runActions(Astro, {
+	const result = await runActions(Astro, boardActions(Astro.locals.roles ?? [], {
 		...noteChangeActions(viewer, () => Astro.url.pathname + Astro.url.search),
 		...contactedActions(Astro, by, () => Astro.url.pathname + Astro.url.search),
 		'email-account': async (form) => saved(await markProspectEmailed(String(form.get('id') || ''), by)),
@@ -354,7 +355,7 @@ export async function loadFamilyDirectory(Astro: AstroGlobal, family: NonNullabl
 			}
 			return { redirect: closeUrl };
 		},
-	});
+	}, '/admin/families'));
 	if ('redirect' in result) return Astro.redirect(result.redirect, result.status);
 
 	await syncApplications();

@@ -23,6 +23,8 @@ export const PERSON_ROLES = [
 	{ value: 'super_admin', label: 'Super admin', hint: 'Admin plus People (everyone’s access) and Hiring' },
 	{ value: 'finance', label: 'Finance', hint: 'Budgets, salaries, billing and payments: the Finance section' },
 	{ value: 'developer', label: 'Developer', hint: 'The developer console: email previews and copy' },
+	// Board members: a narrow slice of Admin (portal/src/lib/board-access.ts). On top of Admin it changes nothing.
+	{ value: 'board', label: 'Board', hint: 'Families, applications, notes and Contacted, and the board’s on-call schedule (read only)' },
 ] as const;
 export type PersonRole = (typeof PERSON_ROLES)[number]['value'];
 export type FamilyStage = 'visitor' | 'prospective' | 'enrolling' | 'enrolled' | 'former';
@@ -136,7 +138,7 @@ const ownGuardError = (role: string) => `You can’t remove your own ${role === 
  */
 export async function setPersonAccess(input: { email: string; role: string; on: boolean; by: string }): Promise<{ ok: true } | { ok: false; error: string }> {
 	await dbReady();
-	if (!PERSON_ROLES.some((item) => item.value === input.role)) return { ok: false, error: 'Choose teacher, admin, super admin, finance or developer.' };
+	if (!PERSON_ROLES.some((item) => item.value === input.role)) return { ok: false, error: 'Choose teacher, admin, super admin, finance, developer or board.' };
 	const emails = await personEmails(input.email);
 	if (ownGuard(input.role, input.on) && emails.includes(input.by.trim().toLowerCase())) return { ok: false, error: ownGuardError(input.role) };
 	const change = linkedRoles(input.role, input.on);
@@ -154,7 +156,7 @@ export async function setPersonAccess(input: { email: string; role: string; on: 
 export async function setAccess(input: { email: string; role: string; on: boolean; by: string }): Promise<{ ok: true } | { ok: false; error: string }> {
 	await dbReady();
 	const email = input.email.trim().toLowerCase();
-	if (!PERSON_ROLES.some((item) => item.value === input.role)) return { ok: false, error: 'Choose teacher, admin, super admin, finance or developer.' };
+	if (!PERSON_ROLES.some((item) => item.value === input.role)) return { ok: false, error: 'Choose teacher, admin, super admin, finance, developer or board.' };
 	if (ownGuard(input.role, input.on) && email === input.by.trim().toLowerCase()) return { ok: false, error: ownGuardError(input.role) };
 	const change = linkedRoles(input.role, input.on);
 	const [row] = await db()`
@@ -174,7 +176,7 @@ export async function grantAccess(input: { email: string; roles: string[]; by: s
 	if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, error: 'Enter an email address like name@example.com.' };
 	const picked = cleanRoles(input.roles);
 	const roles = picked.includes('super_admin') && !picked.includes('admin') ? [...picked, 'admin' as const] : picked;
-	if (!roles.length) return { ok: false, error: 'Choose at least one: Teacher, Admin, Super admin, Finance or Developer.' };
+	if (!roles.length) return { ok: false, error: 'Choose at least one: Teacher, Admin, Super admin, Finance, Developer or Board.' };
 	let [row] = await db()`select family_id from family_emails where email = ${email}`;
 	let created = false;
 	if (!row) {

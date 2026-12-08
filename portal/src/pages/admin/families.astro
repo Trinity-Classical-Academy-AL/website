@@ -14,17 +14,22 @@ import { RouteTabs } from '../../components/RouteTabs.tsx';
 import { FilterSelect } from '../../components/FilterSelect.tsx';
 import { STAGES, loadFamilyDirectory } from '../../lib/pages/families.ts';
 import { ACTION_KEYS, STEP_KEYS } from '../../lib/next-step.ts';
+import { boardOnly } from '../../lib/board-access.ts';
 
 export const prerender = false;
 const family = Astro.locals.family;
 if (!family) return Astro.redirect('/');
 const page = await loadFamilyDirectory(Astro, family);
 if (page instanceof Response) return page;
-if (Astro.url.searchParams.get('export') === '1') return page.exportResponse();
+
 const { tab, q } = page;
 const tabHref = (value: string) => value === 'all' ? '/admin/families' : `/admin/families?tab=${value}`;
 const exportHref = (() => { const url = new URL(Astro.url); url.searchParams.delete('family'); url.searchParams.set('export', '1'); return url.pathname + url.search; })();
 const toast = toastFrom(Astro.url, { 'child-saved': 'Child saved. No email was sent.', 'child-removed': 'Child removed. No email was sent.', enrolled: (value) => `Marked enrolled. No email was sent.${value === '1' ? '' : ` ${value}`}`, removed: (count) => `Removed ${count} ${count === '1' ? 'family' : 'families'} from the list.`, ...TOUR_REQUEST_TOASTS });
+// Board: no CSV export and no merge or remove (the server refuses them too).
+const limited = boardOnly(Astro.locals.roles ?? []);
+// The CSV: a plain GET only (a post that failed must not fall through to it), and never for Board.
+if (Astro.url.searchParams.get('export') === '1' && Astro.request.method === 'GET' && !limited) return page.exportResponse();
 const stages = tab === 'prospects' ? STAGES.filter((stage) => stage.value !== 'enrolled') : STAGES;
 ---
 <PortalLayout title="Families — TCA Portal" current="/admin/families" roles={family.roles} name={family.name} email={family.email}>
@@ -35,7 +40,7 @@ const stages = tab === 'prospects' ? STAGES.filter((stage) => stage.value !== 'e
 			{ href: tabHref('enrolled'), label: 'Enrolled', current: tab === 'enrolled' },
 			{ href: tabHref('prospects'), label: 'Prospects', current: tab === 'prospects' },
 		]} />
-		<Fragment slot="actions"><a class="btn btn-s btn-sm" href={exportHref}>Export CSV</a></Fragment>
+		{!limited && <Fragment slot="actions"><a class="btn btn-s btn-sm" href={exportHref}>Export CSV</a></Fragment>}
 	</PageHeader>
 	{toast && <Toast>{toast}</Toast>}
 	{page.error && <p class="alert alert-err" role="alert">{page.error}</p>}
@@ -67,8 +72,8 @@ const stages = tab === 'prospects' ? STAGES.filter((stage) => stage.value !== 'e
 	</form>
 	<FamilyTable view={page} />
 	<EmptyState data-search-empty hidden><p class="h3">No families match your search</p></EmptyState>
-	<SelectionBar><button type="button" class="btn btn-gd btn-sm" data-selection-action="/admin/families/remove" title="Remove from the Families list">Remove…</button><button type="button" class="btn btn-p btn-sm" data-selection-action="/admin/families/merge" data-min="2" title="Select two or more families to merge">Merge families…</button></SelectionBar>
-	{page.tourRequest && page.selected
+	{!limited && <SelectionBar><button type="button" class="btn btn-gd btn-sm" data-selection-action="/admin/families/remove" title="Remove from the Families list">Remove…</button><button type="button" class="btn btn-p btn-sm" data-selection-action="/admin/families/merge" data-min="2" title="Select two or more families to merge">Merge families…</button></SelectionBar>}
+	{page.tourRequest && page.selected && !limited
 		? <TourRequestSheet slot="overlay" request={page.tourRequest} csrf={page.csrf} error={page.error} draft={page.tourDraft} openUrl={page.href({ family: page.selected.key, tour: '1' })} closeUrl={page.href({ family: page.selected.key })} />
 		: <FamilySheet slot="overlay" view={page} />}
 </PortalLayout>

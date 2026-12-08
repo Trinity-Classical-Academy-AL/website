@@ -16,8 +16,11 @@ const family = Astro.locals.family;
 if (!family) return Astro.redirect('/');
 const csrf = csrfToken(Astro.cookies, Astro.url.protocol === 'https:');
 const self = '/admin/board/outbox';
+// Composing a preview writes to the outbox: Admin only. Board reads this page (lib/board-access.ts).
+const canCompose = (Astro.locals.roles ?? []).includes('admin');
 const result = await runActions(Astro, {
 	summary: async () => {
+		if (!canCompose) return { error: 'Only an admin can compose a preview.' };
 		const saved = await previewBoardDailySummary();
 		return { redirect: `${self}?email=${saved.id}&summary=1` };
 	},
@@ -45,7 +48,7 @@ const status = (value: string) => STATUS[value] ?? [value, 'b-gray'];
 			<a class:list={['btn btn-sm', kind ? 'btn-g' : 'btn-s']} href={self}>All</a>
 			{Object.entries(KINDS).map(([value, label]) => <a class:list={['btn btn-sm', kind === value ? 'btn-s' : 'btn-g']} href={`${self}?kind=${value}`}>{label}</a>)}
 		</div>
-		<form method="post"><input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="summary" /><button class="btn btn-p btn-sm" data-busy="Composing…">Preview today’s summary</button></form>
+		{canCompose && <form method="post"><input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="summary" /><button class="btn btn-p btn-sm" data-busy="Composing…">Preview today’s summary</button></form>}
 	</div>
 	<div class="dgrid board-grid">
 		<div class="dcol">

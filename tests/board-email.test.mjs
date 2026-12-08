@@ -280,22 +280,22 @@ test('board emails: sent once to the on-call member, never to a family; failures
 			await saveRotationOrder(memberIds);
 		});
 
-		await t.test('adding a board member as admin sends one invite with the portal sign-in link; only super admins may', async () => {
+		await t.test('adding a board member (Board role, not Admin) sends one invite with the portal sign-in link; only super admins may', async () => {
 			calls = [];
-			const refused = await addBoardMember({ name: 'Nope Admin', email: `board-nope-${stamp}@example.com`, admin: true, by: 'test', superAdmin: false }, { env: PROD });
+			// board_members is who receives families' details: super admins only.
+			const refused = await addBoardMember({ name: 'Nope Plain', email: `board-nope-${stamp}@example.com`, by: 'test', superAdmin: false }, { env: PROD });
 			assert.equal(refused.ok, false);
-			// Not even without Admin: board_members is who receives families' details.
-			const plain = await addBoardMember({ name: 'Nope Plain', email: `board-nope-${stamp}@example.com`, admin: false, by: 'test', superAdmin: false }, { env: PROD });
-			assert.equal(plain.ok, false);
 			assert.equal((await sql`select count(*)::int as n from board_members where email = ${`board-nope-${stamp}@example.com`}`)[0].n, 0);
-			const added = await addBoardMember({ name: 'Casey New', email: inviteEmail, admin: true, by: 'test', superAdmin: true }, { env: PROD });
+			const added = await addBoardMember({ name: 'Casey New', email: inviteEmail, by: 'test', superAdmin: true }, { env: PROD });
 			assert.ok(added.ok);
 			assert.deepEqual(recipients(), [inviteEmail], 'the board invite is the one email (no access.granted email)');
-			assert.equal(calls[0].subject, 'You’re an admin on the TCA portal');
+			assert.equal(calls[0].subject, 'You’re on the TCA portal as a board member');
+			assert.ok(calls[0].text.includes('with Board access'));
+			assert.deepEqual((await sql`select roles from family_emails where email = ${inviteEmail}`)[0].roles, ['board'], 'Board, never Admin');
 			assert.ok(calls[0].text.includes('at https://portal.test.example.'));
 			assert.ok(links(calls[0].text).every((link) => link.startsWith('https://portal.test.example')), 'every link uses PORTAL_ORIGIN');
 			assert.doesNotMatch(calls[0].text, /127\.0\.0\.1|localhost/);
-			const again = await addBoardMember({ name: 'Casey New', email: inviteEmail, admin: true, by: 'test', superAdmin: true }, { env: PROD });
+			const again = await addBoardMember({ name: 'Casey New', email: inviteEmail, by: 'test', superAdmin: true }, { env: PROD });
 			assert.ok(again.ok);
 			assert.equal(calls.length, 1, 'one invite per address');
 			const [row] = await sql`select status from board_outbox where dedupe_key = ${`board-invite:${inviteEmail}`}`;
@@ -309,7 +309,7 @@ test('board emails: sent once to the on-call member, never to a family; failures
 		await sql`delete from applications where inquiry_id in ${sql([...inquiryIds, randomUUID()])}`;
 		await sql`delete from inquiries where id in ${sql([...inquiryIds, randomUUID()])}`;
 		await sql`delete from board_members where email in ${sql([...boardEmails, inviteEmail])}`;
-		// The invite made a portal account with Admin: take it away so later tests don't see an extra admin.
+		// The invite made a portal account with Board: take it away so later tests don't see an extra admin.
 		await sql`update family_emails set roles = '{}' where email = ${inviteEmail}`;
 		if (rotationBefore) await sql`update settings set value = ${sql.json(rotationBefore.value)} where key = 'board_rotation'`;
 		else await sql`delete from settings where key = 'board_rotation'`;

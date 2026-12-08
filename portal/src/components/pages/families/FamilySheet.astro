@@ -12,6 +12,7 @@ import Icon from '../../ui/Icon.astro';
 import { formatChicago, incomingDate, incomingDetailsText, inquiryDetailsText, type IncomingRow } from '@tca/school';
 import { stageLabel, type FamilyDirectoryView } from '../../../lib/pages/families.ts';
 import { canProposeTour, stepProposesTour } from '../../../lib/next-step.ts';
+import { boardOnly } from '../../../lib/board-access.ts';
 interface Props { view: FamilyDirectoryView }
 const { selected: row, focus, feed, by, csrf, error, closeUrl, href, contactedLabel, stepOf, enrollDraft, kids, childSheet, childFailed } = Astro.props.view;
 const step = row ? stepOf(row) : null;
@@ -23,19 +24,21 @@ const details = (inquiry: IncomingRow) => inquiry.externalSource ? incomingDetai
 const emailId = row?.account?.id ?? row?.inquiries[0]?.id;
 const profile = row?.account ? `/admin/families/${row.account.id}` : null;
 // A family already at the school (or done enrolling) moves to Enrolled from here: no email.
-const canEnroll = !!row?.account && row.stage !== 'enrolled';
+// Board (lib/board-access.ts): notes and Contacted only, so the editing links are hidden.
+const limited = boardOnly(Astro.locals.roles ?? []);
+const canEnroll = !limited && !!row?.account && row.stage !== 'enrolled';
 // Duplicates are merged from the list: search by last name, tick both, Merge families.
 const surname = (row?.name || '').trim().split(/\s+/).at(-1) || row?.emails[0] || '';
 // No tour to change: the Tour row offers one (unless the next step's button already does).
-const offerTour = !!row && canProposeTour(row) && !stepProposesTour(step);
+const offerTour = !limited && !!row && canProposeTour(row) && !stepProposesTour(step);
 ---
-{row && childSheet && row.account ? <ChildSheet child={childSheet} familyId={row.account.id} name={row.name || row.emails[0]} csrf={csrf} error={childFailed ? error : undefined} openUrl={href({ family: row.key, child: childSheet.id || 'new' })} closeUrl={href({ family: row.key })} />
-: row && enrollDraft && row.account ? <EnrollSheet familyId={row.account.id} name={row.name || row.emails[0]} csrf={csrf} error={error} draft={enrollDraft} openUrl={href({ family: row.key, enroll: '1' })} closeUrl={href({ family: row.key })} />
+{row && childSheet && row.account && !limited ? <ChildSheet child={childSheet} familyId={row.account.id} name={row.name || row.emails[0]} csrf={csrf} error={childFailed ? error : undefined} openUrl={href({ family: row.key, child: childSheet.id || 'new' })} closeUrl={href({ family: row.key })} />
+: row && enrollDraft && row.account && !limited ? <EnrollSheet familyId={row.account.id} name={row.name || row.emails[0]} csrf={csrf} error={error} draft={enrollDraft} openUrl={href({ family: row.key, enroll: '1' })} closeUrl={href({ family: row.key })} />
 : row && <Sheet openUrl={href({ family: row.key })} closeUrl={closeUrl} dialog={{ role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Family details' }}>
 	<SheetHeader closeHref={closeUrl}><div class="sh-tt sh-tt-row"><h2 class="h2">{row.name || row.emails[0]}</h2>{profile && <a class="sh-ic sh-open" href={profile} aria-label="Open full family page" title="Open full family page"><Icon name="expand" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" /></a>}</div></SheetHeader>
 	<SheetBody>
 		{error && <p class="alert alert-err" role="alert">{error}</p>}
-		{step && row.stage !== 'enrolled' && <section class="sh-sec"><NextStepCard step={step} csrf={csrf} rowKey={row.key} contactedLabel={contactedLabel} /></section>}
+		{step && row.stage !== 'enrolled' && <section class="sh-sec"><NextStepCard step={step} csrf={csrf} rowKey={row.key} contactedLabel={contactedLabel} limited={limited} /></section>}
 		<section class="sh-sec">
 			<dl class="kv">
 				{row.emails.map((email, index) => <div><dt>{index === 0 ? (row.emails.length > 1 ? 'Emails' : 'Email') : ''}</dt><dd>{emailId ? <ContactEmail id={emailId} email={email} csrf={csrf} label={contactedLabel} account={!!row.account} /> : <a href={`mailto:${email}`}>{email}</a>}</dd></div>)}
@@ -47,7 +50,7 @@ const offerTour = !!row && canProposeTour(row) && !stepProposesTour(step);
 				<div><dt>Contacted</dt><dd>{row.contactedAt ? `${incomingDate(row.contactedAt)} · ${row.contactedBy || 'Staff'}` : 'Not yet'}</dd></div>
 				<div><dt>First seen</dt><dd>{formatChicago(row.firstAt, false)}</dd></div>
 			</dl>
-			{row.stage !== 'enrolled' && <p class="sh-hint">Same household as another family? <a href={`/admin/families?q=${encodeURIComponent(surname)}`}>Find them</a>, tick both, then choose Merge families.</p>}
+			{row.stage !== 'enrolled' && !limited && <p class="sh-hint">Same household as another family? <a href={`/admin/families?q=${encodeURIComponent(surname)}`}>Find them</a>, tick both, then choose Merge families.</p>}
 		</section>
 		{(row.inquiries.length > 0 || row.updates.length > 0 || row.account) && <section class="sh-sec">
 			<h3 class="sh-k">Timeline</h3>

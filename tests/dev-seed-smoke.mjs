@@ -36,7 +36,7 @@ try {
   assert.ok((await sql`select * from events where starts_at < now()`).length);
   assert.ok((await sql`select * from form_assignments where status='submitted'`).length);
   await seedRich({empty:true});const empty=await snapshot();
-  assert.equal(empty.families,4);
+  assert.equal(empty.families,5); // the role accounts: admin, staff, guardian, prospect, board
   for(const table of ['tour_holds','children','events','rsvps','school_documents','school_forms','announcements','inquiries','inquiry_activity','schedule_series','classreach_students'])assert.equal(empty[table],0,table);
   await seedRich({ifEmpty:true});assert.equal((await snapshot()).events,0,'Startup preserves deliberately empty mode');
   console.log('Fresh DB: rich seed twice, fixture coverage, empty states and startup preservation passed.');

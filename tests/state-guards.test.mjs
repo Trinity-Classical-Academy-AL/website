@@ -155,7 +155,8 @@ test('the rest of the rules are wired where the audit found them', () => {
 	assert.match(hiring, /current\.status === 'withdrawn'/);
 	assert.match(hiring, /sentBefore\('Sent the full application'\)/);
 	const access = read('packages/school/src/access.ts');
-	assert.match(access, /if \(added\.length\)/, 'only new access is announced');
+	// notify: false (board members): the board invite is their one email instead (board.ts).
+	assert.match(access, /if \(added\.length(?: && input\.notify !== false)?\)/, 'only new access is announced');
 	const classroom = read('packages/school/src/classroom.ts');
 	assert.match(classroom, /absent_emailed/); assert.match(classroom, /missing_emailed/);
 	const reserve = read('packages/school/src/scheduling/reserve.ts');

@@ -8,6 +8,7 @@ import { inquiryDetailsText, type InterviewDetails } from './interview.ts';
 import { cleanGrades, clip } from './contact-input.ts';
 import { TOUR_STATUSES, type TourStatus } from './tours/model.ts';
 import { contactType } from './incoming/model.ts';
+import { notifyOnCallSafely } from './board.ts';
 
 export type InquiryRow = {
 	id: string;
@@ -72,6 +73,9 @@ export async function createInquiry(input: {
 		try { await sendInquiryAutoReply(id); }
 		catch { console.error('[inquiry] Automatic reply failed; inquiry saved.', id); }
 	}
+	// The board's on-call member gets one email per interview request (board.ts: logged in board_outbox, sent at most once,
+	// board members only, never throws, times out after 10s).
+	if (source === 'interview') await notifyOnCallSafely(id);
 	return { ok: true, id };
 }
 

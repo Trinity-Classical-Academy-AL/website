@@ -2,6 +2,7 @@
 import { Image } from 'astro:assets';
 import emblemInk from '../assets/images/emblem-ink.svg';
 import { navCategories } from '../lib/nav';
+import { PORTAL_URL } from '../lib/links';
 
 const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
 const isHomePage = currentPath === '/';
@@ -18,6 +19,16 @@ const isHomePage = currentPath === '/';
 			class="font-sans text-[12px] font-medium uppercase tracking-eyebrow text-ink sm:text-[13px]"
 		>
 			Trinity Classical Academy
+		</a>
+
+		<!-- Family portal: sign in or create a TCA account, on every page. -->
+		<a
+			href={PORTAL_URL}
+			data-ph-event="portal_signin_click"
+			data-ph-location="header"
+			class="header-signin whitespace-nowrap rounded-pill border border-ink/20 bg-white/90 px-4 py-2 font-mono text-[11px] font-medium uppercase tracking-eyebrow text-ink transition hover:border-forest hover:text-forest"
+		>
+			Family sign in
 		</a>
 
 		{!isHomePage && (
@@ -221,7 +232,7 @@ const isHomePage = currentPath === '/';
 	:global(.site-header) .header-emblem {
 		transition: color 200ms ease-out, filter 200ms ease-out;
 	}
-	:global(html:not(.is-scrolled)) .site-header[data-home='true'] .site-header-inner > div > a,
+	:global(html:not(.is-scrolled)) .site-header[data-home='true'] .site-header-inner > div > a:not(.header-signin),
 	:global(html:not(.is-scrolled)) .site-header[data-home='true'] [data-nav-toggle],
 	:global(html:not(.is-scrolled)) .site-header[data-home='true'] .nav-categories > li > button {
 		color: white;

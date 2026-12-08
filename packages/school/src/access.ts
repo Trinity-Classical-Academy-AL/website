@@ -168,7 +168,7 @@ export async function setAccess(input: { email: string; role: string; on: boolea
  * Add someone with the given access by email. If they have no portal account
  * yet, one is made (a household of their own) and they're emailed a sign-in link.
  */
-export async function grantAccess(input: { email: string; roles: string[]; by: string }): Promise<{ ok: true; created: boolean } | { ok: false; error: string }> {
+export async function grantAccess(input: { email: string; roles: string[]; by: string; notify?: boolean }): Promise<{ ok: true; created: boolean } | { ok: false; error: string }> {
 	await dbReady();
 	const email = input.email.trim().toLowerCase();
 	if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, error: 'Enter an email address like name@example.com.' };
@@ -189,7 +189,8 @@ export async function grantAccess(input: { email: string; roles: string[]; by: s
 	const added = roles.filter((role) => !((had?.roles as string[] | undefined) ?? []).includes(role));
 	await db()`update family_emails set roles = array(select distinct unnest(roles || ${roles}::text[])) where email in ${db()(await personEmails(email))}`;
 	// Only new access is announced: re-adding roles someone already has sends nothing.
-	if (added.length) {
+	// notify: false (board members): the caller keeps a preview of the invite instead.
+	if (added.length && input.notify !== false) {
 		const labels = added.map((role) => PERSON_ROLES.find((item) => item.value === role)!.label).join(' and ');
 		await sendTemplate('access.granted', email, { roles: labels, signin: 'Sign in to see it in the sidebar.', link: portalOrigin() });
 	}

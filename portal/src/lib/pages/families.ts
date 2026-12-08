@@ -4,7 +4,7 @@ import {
 	listUpdateSignups, listHiddenFamilies, markContacted, markProspectEmailed, toCsv,
 	listApplications, syncApplications, type Application, type FamilyAccount, type IncomingRow,
 	createTeacherApplication, db, resendClassReachLink, setApplicationStatus, getTourRequest, enrollmentDraft, markFamilyEnrolled,
-	enrollmentGrade, listProspectChildren, prospectChildYears, removeProspectChild, saveProspectChild, type ProspectChild,
+	enrollmentGrade, listProspectChildren, prospectChildYears, removeProspectChild, saveProspectChild, type ProspectChild, boardMemberName, contactedNote,
 } from '@tca/school';
 import { newTour, tourRequestActions, withParams } from './tour-request.ts';
 import { ACTION_KEYS, STEP_KEYS, canProposeTour, nextStep, type NextStep, type StepKey } from '../next-step.ts';
@@ -315,6 +315,7 @@ export async function loadFamilyDirectory(Astro: AstroGlobal, family: NonNullabl
 	const viewer: NoteActor = { email: by, roles: Astro.locals.roles ?? [] };
 	const result = await runActions(Astro, {
 		...noteChangeActions(viewer, () => Astro.url.pathname + Astro.url.search),
+		...contactedActions(Astro, by, () => Astro.url.pathname + Astro.url.search),
 		'email-account': async (form) => saved(await markProspectEmailed(String(form.get('id') || ''), by)),
 		emailed: async (form) => saved(await markContacted(String(form.get('id') || ''), by, 'emailed')),
 		// Notes keep the sheet open: back to the same URL, which still has ?family=.
@@ -434,3 +435,25 @@ export async function loadFamilyDirectory(Astro: AstroGlobal, family: NonNullabl
 export const searchText = (row: DirectoryFamily) => `${row.name} ${row.emails.join(' ')} ${row.children.join(' ')}`.toLowerCase();
 
 export type FamilyDirectoryView = Exclude<Awaited<ReturnType<typeof loadFamilyDirectory>>, Response>;
+
+/**
+ * The Contacted button (ActivityFeed): one click adds "Contacted by <name> on <date>" to the family's
+ * notes (or the inquiry's, while it is only an inquiry) and marks its open inquiries contacted.
+ * Notes it adds are ordinary notes: Edit and Delete work as usual. No email.
+ */
+export function contactedActions(Astro: AstroGlobal, by: string, done: () => string) {
+	return {
+		'contacted-note': async (form: FormData) => {
+			const name = await boardMemberName(by) || Astro.locals.family?.name || feedActor(by);
+			const note = contactedNote(name), familyId = String(form.get('family') || ''), inquiryId = String(form.get('id') || '');
+			const added = familyId ? await addFamilyNote(familyId, by, note) : await addIncomingNote(inquiryId, by, note);
+			if ('error' in added && added.error) return { error: String(added.error) };
+			if ('skipped' in added) return { error: 'Contact updates are available in production.' };
+			for (const id of new Set([...form.getAll('open').map(String), ...(inquiryId ? [inquiryId] : [])])) {
+				const marked = await markContacted(id, by);
+				if ('error' in marked) return { error: String(marked.error) };
+			}
+			return { redirect: done() };
+		},
+	};
+}

@@ -50,6 +50,8 @@ export function navSections({ roles, applying = false, teaching = false }: NavIn
 			{ href: '/admin/documents', label: 'Documents', icon: 'document', match: ['/staff/documents', '/documents'] },
 			// Forms families fill out (their "To do"), each with a tracker at /admin/forms/<id>.
 			{ href: '/admin/forms', label: 'Forms', icon: 'edit' }, { href: '/admin/classreach', label: 'ClassReach', icon: 'families' },
+			// The board's on-call rotation, members and email previews (/admin/board/*).
+			{ href: '/admin/board', label: 'Board', icon: 'calendar' },
 			...(has('super_admin') ? [{ href: '/admin/hiring', label: 'Hiring', icon: 'student' }, { href: '/admin/people', label: 'People', icon: 'lock' }] : []),
 		] }] : []),
 		// Finance: its own role, like Developer. Admin alone doesn't see it.

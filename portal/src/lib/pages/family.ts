@@ -7,7 +7,7 @@ import {
 	removeStudent, saveHouseholdName, saveStudent, getTourRequest, enrollmentDraft, prospectChildYears,
 } from '@tca/school';
 import { TOUR_REQUEST_TOASTS, newTour, tourRequestActions } from './tour-request.ts';
-import { buildDirectory, familyFeed, noteChangeActions, interviewDates, markEnrolledFrom, nextStepActions, removeProspectChildFrom, saveProspectChildFrom, childDraftFrom, childSheetView, type ChildDraft } from './families.ts';
+import { buildDirectory, contactedActions, familyFeed, noteChangeActions, interviewDates, markEnrolledFrom, nextStepActions, removeProspectChildFrom, saveProspectChildFrom, childDraftFrom, childSheetView, type ChildDraft } from './families.ts';
 import { canProposeTour, nextStep } from '../next-step.ts';
 
 /**
@@ -30,6 +30,7 @@ export async function loadFamily(Astro: AstroGlobal, family: NonNullable<AstroGl
 	const actionResult = await runActions(Astro, {
 		...nextStepActions(Astro, by),
 		...noteChangeActions(viewer, () => self, subject.id),
+		...contactedActions(Astro, by, () => `${self}?contacted=1`),
 		...tourRequestActions((sent) => `${self}?${sent === 'exists' ? 'tour=1&' : ''}tour-sent=${sent}`, tourDraft, by),
 		student: async (form) => redirectOnSuccess(await saveStudent({
 			familyId: subject.id, id: String(form.get('id') ?? '') || undefined,
@@ -105,7 +106,7 @@ export async function loadFamily(Astro: AstroGlobal, family: NonNullable<AstroGl
 		: childDraft || sheet === 'child' || editingChild ? childSheetView(editingChild, childDraft, prospectChildYears()) : null;
 	const toast = toastFrom(Astro.url, {
 		...TOUR_REQUEST_TOASTS,
-		saved: 'Student saved.', 'child-saved': 'Child saved. No email was sent.', 'child-removed': 'Child removed. No email was sent.', added: 'Email added.', renamed: 'Family name saved.', merged: 'Families combined.', declined: 'Request declined.',
+		contacted: 'Contacted note added. No email was sent.', saved: 'Student saved.', 'child-saved': 'Child saved. No email was sent.', 'child-removed': 'Child removed. No email was sent.', added: 'Email added.', renamed: 'Family name saved.', merged: 'Families combined.', declined: 'Request declined.',
 		enrolled: (value) => `Marked enrolled. No email was sent.${value === '1' ? '' : ` ${value}`}`,
 	});
 	return {

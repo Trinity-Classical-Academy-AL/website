@@ -62,7 +62,7 @@ const offerTour = !!row && canProposeTour(row) && !stepProposesTour(step);
 		</section>}
 		{(row.account || focus) && <section class="sh-sec">
 			<h3 class="sh-k">Notes & activity</h3>
-			<ActivityFeed items={feed} csrf={csrf} by={by} familyId={row.account?.id} inquiryId={focus?.id} />
+			<ActivityFeed items={feed} csrf={csrf} by={by} familyId={row.account?.id} inquiryId={focus?.id} openInquiries={row.inquiries.filter((inquiry) => inquiry.status === 'new').map((inquiry) => inquiry.id)} />
 		</section>}
 	</SheetBody>
 </Sheet>}

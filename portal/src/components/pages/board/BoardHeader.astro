@@ -1,0 +1,15 @@
+---
+import PageHeader from '../../ui/PageHeader.astro';
+import { RouteTabs } from '../../RouteTabs.tsx';
+/** Board: on-call schedule, members, and the log of board emails. */
+interface Props { current: '/admin/board' | '/admin/board/members' | '/admin/board/outbox' }
+const { current } = Astro.props;
+---
+<PageHeader actions={{ "class": "acts" }}>
+	<div><h1>Board</h1></div>
+	<RouteTabs slot="tabs" client:load label="Board" tabs={[
+		{ href: '/admin/board', label: 'On-call schedule', current: current === '/admin/board' },
+		{ href: '/admin/board/members', label: 'Board members', current: current === '/admin/board/members' },
+		{ href: '/admin/board/outbox', label: 'Emails', current: current === '/admin/board/outbox' },
+	]} />
+</PageHeader>

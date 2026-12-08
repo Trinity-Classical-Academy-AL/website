@@ -76,7 +76,7 @@ const events: TimelineEntry[] = [
 			</section>
 			<section class="panel">
 				<div class="panel-h"><h2 class="h2">Notes & activity</h2></div>
-				<div class="panel-b"><ActivityFeed items={feed} csrf={csrf} by={page.by} familyId={subject.id} /></div>
+				<div class="panel-b"><ActivityFeed items={feed} csrf={csrf} by={page.by} familyId={subject.id} openInquiries={(directory?.inquiries ?? []).filter((row) => row.status === 'new').map((row) => row.id)} /></div>
 			</section>
 		</div>
 		<div class="dcol">

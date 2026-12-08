@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { db, dbReady, type Sql } from '../db.ts';
 import { mayChangeNote, type NoteActor } from '../note-access.ts';
+import { notifyOnCallSafely } from '../board.ts';
 import { incomingWritesAllowed, contactType, object, type IncomingInput, type IncomingRow, type IncomingActivity, type IncomingEnv } from './model.ts';
 
 type WriteOptions = { env?: IncomingEnv };
@@ -42,7 +43,7 @@ function fillMissing(existing: Record<string, unknown>, incoming: Record<string,
 export async function upsertIncoming(input: IncomingInput, options: WriteOptions = {}): Promise<{id: string; inserted: boolean} | {skipped: string}> {
  if (!incomingWritesAllowed(options.env)) return {skipped:'not-production'};
  await dbReady();
- return db().begin(async tx => {
+ const saved = await db().begin(async tx => {
   const sql = tx as unknown as Sql;
   await sql`select pg_advisory_xact_lock(hashtextextended(${input.externalSource + ':' + input.externalId}, 0))`;
   const [existing] = await sql`select * from inquiries where external_source=${input.externalSource} and external_id=${input.externalId} for update`;
@@ -63,6 +64,10 @@ export async function upsertIncoming(input: IncomingInput, options: WriteOptions
   await sql`insert into inquiry_activity(id,inquiry_id,by,kind,note) values(${randomUUID()},${id},${input.externalSource},'imported',${input.details.formalooStatus ? `Formaloo status: ${input.details.formalooStatus}` : `Imported from ${input.externalSource}`})`;
   return {id,inserted:true};
  });
+ // A new interview request (Formaloo webhook, catch-up sync): the on-call board member's email, after the commit
+ // (the single connection is free again). Saved to the outbox only; keyed by inquiry id, so re-syncs add nothing.
+ if (saved.inserted && input.contactType === 'interview') await notifyOnCallSafely(saved.id);
+ return saved;
 }
 export async function incomingImportCounts(rows: IncomingInput[]) {
  // Read-only: dry runs deliberately do not invoke dbReady (which may migrate).

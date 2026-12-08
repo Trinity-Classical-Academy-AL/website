@@ -195,6 +195,7 @@ export * from './places.ts';
 export * from './event-series.ts';
 export { CAMPUS } from './campus.ts';
 export { familyTimeline, type FamilyTimelineRow } from './family-timeline.ts';
+export { addBoardMember, boardMemberName, boardSchedule, composeBoardDailySummary, contactedNote, currentOnCall, listBoardMembers, listOutbox, notifyOnCallOfInterview, onCallFor, removeBoardMember, runBoardDailySummary, saveRotationOrder, setBoardMemberAdmin, setOnCallOverride, weekStartOf, type BoardMember, type BoardWeek, type OutboxEmail } from './board.ts';
 export * from './school-docs.ts';
 // canSee is also the events rule (data.ts): import the document one as canSeeDocument, or from '@tca/school/document-access'.
 export { recipientPool, documentRecipientCounts, notifyDocument, type RecipientCounts } from './document-notify.ts';

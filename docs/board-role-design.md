@@ -98,9 +98,16 @@ pages keep their own role checks. Board does not open the school inbox.
   (not Admin). Makes a portal account if needed. Sends the board invite through the existing board
   outbox (once per address; local mode logs it, never sends). New wording: subject
   “You’re on the TCA portal as a board member”, body says they have Board access.
-- **Switch to Board** (super admin only), shown for members who have Admin: grants Board, then
-  removes Admin (and Super admin, which rides on Admin). Confirm dialog: “This removes their Admin
-  access.” A super admin can't switch themselves (same own-access guard as People).
+- **Switch to Board** (super admin only), shown for members who have Admin but not Super admin:
+  grants Board, then removes Admin. Confirm dialog: “This removes their Admin access.” A super
+  admin can't switch themselves (same own-access guard as People).
+- **Super admins are never switched.** Their row shows “Super admins keep their access” instead of
+  the button, and the server refuses a posted switch: “Super admins keep their access. To switch them
+  to Board, remove Super admin on the People page first.” (Before this, the switch silently removed
+  Super admin along with Admin.) The check covers all of the person's sign-in emails.
+- Switching changes `family_emails.roles` only: the `board_members` row, rotation order, swaps and
+  who is on call are untouched, and board emails keep going to them (sends key on `board_members`,
+  not on roles).
 - **Remove from board** is now super admin only (before, any admin could). It also removes the
   Board role (not Admin or anything else).
 - The old Make admin / Remove admin buttons are gone; Admin is managed on People.
@@ -121,3 +128,67 @@ gets them as before. No family emails.
 - Real sign-in (password, Google, setup) is unchanged: it picks the landing page from the
   household's legacy `families.roles`, as it does for every staff role today, so a Board member
   may land on their family home and use the area picker. See the open questions.
+
+## Prod migration plan
+
+### Before deploy (prod today)
+
+- Harrison Hunter, Grady Maddox, Karl Petersen, Jonathan Griffith: **Admin** (earlier flow).
+- David Woods: **Super admin** (+ Admin). Bryant: **Super admin**.
+- All six are in `board_members`; the rotation is set (Harrison on call).
+
+### What deploy changes
+
+Nothing for existing people. No schema change, no data migration, no backfill. The `board` role is
+just a new value in `family_emails.roles` that nobody has yet. Everyone with Admin keeps Admin until a
+super admin switches them. Rotation, swaps, on-call and board emails are unchanged. The only visible
+change for admins: Board members' Add/Remove/Switch buttons are super admin only, and new board
+members get Board instead of Admin.
+
+### Steps (Bryant, after deploy)
+
+1. Sign in as yourself (super admin). Open `/admin/board/members`.
+2. Switch **one person at a time**: Harrison, Grady, Karl, Jonathan. Click **Switch to Board**,
+   confirm. Their badge changes from Admin to **Board**.
+3. Do **not** switch David or yourself. Super admin rows show “Super admins keep their access”;
+   your own row has no button. If David should ever be Board only, remove Super admin on People
+   first, then switch (a deliberate two-step choice).
+4. Check `/admin/board`: same rotation order, Harrison still on call.
+5. Verify each switched person from their own sign-in (ask them, or watch over a call): they sign in,
+   see a sidebar with only **Board** (Families, Applications, Board), Families opens, they can add a
+   note and click Contacted, and `/admin` or `/admin/announcements` shows “You don’t have access”.
+   On People their row shows Board and no Admin.
+6. Board emails need no action: the next interview request or 7 AM summary goes to whoever is on
+   call, as before (check `/admin/board/outbox`).
+
+### Rollback
+
+Per person: People → their row → turn **Admin** back on (Board can stay; roles add up, Admin wins).
+Whole feature: revert the deploy. A Board-only person on old code has no Admin and no access to
+`/admin`, so re-grant Admin on People for anyone already switched before or right after reverting.
+No data to undo.
+
+### Landing-page caveat (real sign-in)
+
+The dev login lands Board-only people on `/admin/families`, but real sign-in (password, Google,
+setup) picks the landing page from the household's **legacy** `families.roles`, not the person's
+access. So a switched member lands on:
+
+- `/home` (their family home) if the household is `{prospect}`, or
+- `/admin` if the household still carries a legacy `admin`, which for Board-only is the 403
+  “You don’t have access” page (its home button does go to Families).
+
+In the local copy of the data, 4 of 8 admins' households still carry legacy `admin`, so this is
+likely for some of the four. Nothing breaks and the server stays locked down, but it is a confusing
+first sign-in.
+
+**Recommendation: fix it before switching anyone** (shipping the role itself is fine without it, as
+no one is Board-only until switched). Minimal change: in the three post-sign-in redirects
+(`portal/src/pages/password.astro`, `portal/src/pages/setup.astro`,
+`portal/src/pages/auth/google/callback.ts`), pass the person's access roles
+(`(await sessionAccess(familyId, email)).roles`, as the middleware already does for `/`) to
+`landingAfterAuth` instead of `family.roles`. One query per sign-in, no schema change, and it also
+fixes the same quirk for Teacher/Admin people whose household lacks the legacy role. Not done here:
+it touches three auth entry points and needs a test for each, so it deserves its own small change
+and review. Workaround until then: tell switched members to open
+`/admin/families` on the portal (or use the area picker) after signing in.

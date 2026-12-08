@@ -402,9 +402,10 @@ export async function addBoardMember(input: { name: string; email: string; by: s
 }
 
 /**
- * Switch to Board: a board member who has Admin (the earlier flow) gets Board and loses Admin (and
- * Super admin, which rides on it). Other access (Teacher, Finance…) stays. Super admins only; no one
- * switches themselves (People's own-access rule). No email.
+ * Switch to Board: a board member who has Admin (the earlier flow) gets Board and loses Admin. Other
+ * access (Teacher, Finance…) stays. Super admins only; no one switches themselves (People's own-access
+ * rule). A super admin is never switched (removing Admin would take Super admin with it): remove Super
+ * admin on People first. The board list, rotation and on-call are untouched. No email.
  */
 export async function switchBoardMemberToBoard(input: { id: string; by: string; superAdmin: boolean }): Promise<{ ok: true } | { ok: false; error: string }> {
 	if (!input.superAdmin) return { ok: false, error: 'Only a super admin can change board members’ access.' };
@@ -415,7 +416,11 @@ export async function switchBoardMemberToBoard(input: { id: string; by: string; 
 	const email = String(member.email);
 	if (!(Array.isArray(member.roles) && member.roles.includes('admin'))) return { ok: false, error: 'They don’t have Admin access.' };
 	// Checked before any change, so a refused switch leaves everything as it was.
-	if ((await personEmails(email)).includes(input.by.trim().toLowerCase())) return { ok: false, error: 'You can’t remove your own admin access. Ask another super admin.' };
+	const emails = await personEmails(email);
+	if (emails.includes(input.by.trim().toLowerCase())) return { ok: false, error: 'You can’t remove your own admin access. Ask another super admin.' };
+	// Any of their sign-in emails: setPersonAccess changes them all.
+	const [superAdmin] = await db()`select 1 from family_emails where email in ${db()(emails)} and 'super_admin' = any(roles)`;
+	if (superAdmin) return { ok: false, error: 'Super admins keep their access. To switch them to Board, remove Super admin on the People page first.' };
 	const board = await setPersonAccess({ email, role: 'board', on: true, by: input.by });
 	if (!board.ok) return board;
 	return setPersonAccess({ email, role: 'admin', on: false, by: input.by });

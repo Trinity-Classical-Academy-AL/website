@@ -10,7 +10,7 @@ import { addBoardMember, listBoardMembers, removeBoardMember, switchBoardMemberT
  * Board members: who is on the board. Adding someone grants the Board role (families, notes,
  * Contacted, the schedule read only; never Admin) and makes their portal account if they have none.
  * Adding, removing and Switch to Board take a super admin (as on People); the board invite is the one
- * email they get. Board-only people never reach this page (lib/board-access.ts).
+ * email they get. Super admins are never switched (no button; the server refuses too). Board-only people never reach this page (lib/board-access.ts).
  */
 export const prerender = false;
 const family = Astro.locals.family;
@@ -55,9 +55,10 @@ const who = (member: (typeof members)[number]) => member.name || member.email;
 					<li>
 						<span class="grow-trunc"><strong>{member.name || member.email}</strong> <span class="mute">{member.email}</span></span>
 						{member.admin ? <span class="badge b-green">{member.superAdmin ? 'Super admin' : 'Admin'}</span> : member.board ? <span class="badge b-green">Board</span> : <span class="badge b-gray">{member.hasAccount ? 'No access' : 'No account'}</span>}
-						{superAdmin && member.admin && member.email !== me && <form method="post"><input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="switch" /><input type="hidden" name="id" value={member.id} />
-							<button class="btn btn-s btn-sm" data-confirm={`Switch ${who(member)} to Board? This removes their Admin access${member.superAdmin ? ' (and Super admin)' : ''}: they keep Families, notes, Contacted and the schedule, and lose the rest of Admin.`} data-confirm-yes="Switch to Board" data-confirm-danger="">Switch to Board</button>
+						{superAdmin && member.admin && !member.superAdmin && member.email !== me && <form method="post"><input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="switch" /><input type="hidden" name="id" value={member.id} />
+							<button class="btn btn-s btn-sm" data-confirm={`Switch ${who(member)} to Board? This removes their Admin access: they keep Families, notes, Contacted and the schedule, and lose the rest of Admin.`} data-confirm-yes="Switch to Board" data-confirm-danger="">Switch to Board</button>
 						</form>}
+						{superAdmin && member.superAdmin && member.email !== me && <span class="mute small" title="To switch them to Board, remove Super admin on the People page first.">Super admins keep their access</span>}
 						{superAdmin && <form method="post"><input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="remove" /><input type="hidden" name="id" value={member.id} />
 							<button class="btn btn-g btn-sm" data-confirm={`Take ${who(member)} off the board list and the rotation? Their Board access goes too; their portal account and any other access stay.`} data-confirm-yes="Remove from board">Remove from board</button>
 						</form>}

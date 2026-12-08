@@ -137,6 +137,10 @@ test('the pages board can open keep only the allowed handlers, and the schedule 
 	assert.match(members, /Add as board member/);
 	assert.match(members, /Switch to Board/);
 	assert.match(members, /This removes their Admin access/);
+	// Super admins: no Switch button, a note instead (the server refuses too).
+	assert.match(members, /member\.admin && !member\.superAdmin && member\.email !== me/);
+	assert.match(members, /Super admins keep their access/);
+	assert.doesNotMatch(members, /\(and Super admin\)/);
 	assert.doesNotMatch(members, /Make admin|Remove admin|name="admin"/);
 });
 
@@ -208,11 +212,12 @@ dbtest('Board members: add grants Board (not Admin), logs one invite with Board 
 	const realFetch = globalThis.fetch;
 	globalThis.fetch = async (url) => { throw new Error(`no network in this test: ${url}`); };
 	const school = await import('@tca/school');
-	const { db, dbReady, addBoardMember, switchBoardMemberToBoard, removeBoardMember, listBoardMembers, sessionAccess, setPersonAccess, grantAccess } = school;
+	const { db, dbReady, addBoardMember, switchBoardMemberToBoard, removeBoardMember, listBoardMembers, sessionAccess, setPersonAccess, grantAccess, saveRotationOrder, currentOnCall, deliverOutbox } = school;
 	await dbReady();
 	const sql = db();
 	const stamp = randomUUID().slice(0, 8);
-	const fresh = `board-role-new-${stamp}@example.com`, adminMember = `board-role-admin-${stamp}@example.com`, superMe = `board-role-super-${stamp}@example.com`;
+	const fresh = `board-role-new-${stamp}@example.com`, adminMember = `board-role-admin-${stamp}@example.com`, superMe = `board-role-super-${stamp}@example.com`, superMember = `board-role-keep-${stamp}@example.com`;
+	let savedRotation;
 	const emailsBefore = (await sql`select count(*)::int as n from email_log`)[0].n;
 	try {
 		// Not a super admin: refused, nothing written.
@@ -240,16 +245,44 @@ dbtest('Board members: add grants Board (not Admin), logs one invite with Board 
 		assert.ok((await addBoardMember({ name: 'Quinn Fresh', email: fresh, by: superMe, superAdmin: true })).ok);
 		assert.equal((await sql`select count(*)::int as n from board_outbox where dedupe_key = ${`board-invite:${fresh}`}`)[0].n, 1);
 
-		// An admin on the board (the earlier flow): Switch to Board replaces Admin and Super admin with Board.
-		await grantAccess({ email: adminMember, roles: ['admin', 'super_admin', 'staff'], by: 'test', notify: false });
+		// An admin on the board (the earlier flow): Switch to Board replaces Admin with Board.
+		await grantAccess({ email: adminMember, roles: ['admin', 'staff'], by: 'test', notify: false });
 		const adminId = randomUUID();
 		await sql`insert into board_members (id, email, name) values (${adminId}, ${adminMember}, 'Drew Admin')`;
 		const notSuper = await switchBoardMemberToBoard({ id: adminId, by: 'admin@example.com', superAdmin: false });
 		assert.equal(notSuper.ok, false);
 		assert.ok((await sql`select roles from family_emails where email = ${adminMember}`)[0].roles.includes('admin'), 'unchanged when refused');
+		// They are on the rotation and on call this week before the switch.
+		const [rotationBefore] = await sql`select value from settings where key = 'board_rotation'`;
+		savedRotation = rotationBefore ? rotationBefore.value : null;
+		await saveRotationOrder([adminId]);
+		const rotationValue = (await sql`select value from settings where key = 'board_rotation'`)[0].value;
+		assert.equal((await currentOnCall())?.id, adminId);
 		const switched = await switchBoardMemberToBoard({ id: adminId, by: superMe, superAdmin: true });
 		assert.ok(switched.ok);
-		assert.deepEqual([...(await sql`select roles from family_emails where email = ${adminMember}`)[0].roles].sort(), ['board', 'staff'], 'Teacher stays; Admin and Super admin go');
+		assert.deepEqual([...(await sql`select roles from family_emails where email = ${adminMember}`)[0].roles].sort(), ['board', 'staff'], 'Teacher stays; Admin goes');
+		// The switch touches access only: board list row, rotation and on-call are as they were.
+		assert.deepEqual((await sql`select id, email, name from board_members where id = ${adminId}`).map((row) => ({ ...row })), [{ id: adminId, email: adminMember, name: 'Drew Admin' }]);
+		assert.deepEqual((await sql`select value from settings where key = 'board_rotation'`)[0].value, rotationValue);
+		assert.equal((await currentOnCall())?.id, adminId, 'still on call');
+		// And board emails still go to them: the send path accepts them (logged here, local mode).
+		const outboxId = randomUUID();
+		await sql`insert into board_outbox (id, kind, dedupe_key, to_email, to_name, subject, body_text, status) values (${outboxId}, 'oncall-interview', ${`board-role-switch:${stamp}`}, ${adminMember}, 'Drew Admin', 'Test', 'Test', 'queued')`;
+		assert.equal(await deliverOutbox(outboxId), 'logged', 'a switched member still receives board emails');
+
+		// A super admin on the board is never switched: Super admin is kept; remove it on People first.
+		await grantAccess({ email: superMember, roles: ['super_admin', 'staff'], by: 'test', notify: false });
+		const superId = randomUUID();
+		await sql`insert into board_members (id, email, name) values (${superId}, ${superMember}, 'Dana Super')`;
+		const keepSuper = await switchBoardMemberToBoard({ id: superId, by: superMe, superAdmin: true });
+		assert.equal(keepSuper.ok, false);
+		assert.match(keepSuper.error, /Super admins keep their access/);
+		assert.match(keepSuper.error, /People/);
+		assert.deepEqual([...(await sql`select roles from family_emails where email = ${superMember}`)[0].roles].sort(), ['admin', 'staff', 'super_admin'], 'unchanged when refused');
+		// Once Super admin is removed on People (Admin stays), Switch to Board works.
+		assert.ok((await setPersonAccess({ email: superMember, role: 'super_admin', on: false, by: superMe })).ok);
+		assert.ok((await switchBoardMemberToBoard({ id: superId, by: superMe, superAdmin: true })).ok);
+		assert.deepEqual([...(await sql`select roles from family_emails where email = ${superMember}`)[0].roles].sort(), ['board', 'staff']);
 
 		// A super admin can't switch themselves.
 		await grantAccess({ email: superMe, roles: ['super_admin'], by: 'test', notify: false });
@@ -278,8 +311,10 @@ dbtest('Board members: add grants Board (not Admin), logs one invite with Board 
 		globalThis.fetch = realFetch;
 		for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
 		Object.assign(process.env, saved);
-		const emails = [fresh, adminMember, superMe];
-		await sql`delete from board_outbox where dedupe_key in ${sql(emails.map((email) => `board-invite:${email}`))}`;
+		const emails = [fresh, adminMember, superMe, superMember];
+		await sql`delete from board_outbox where dedupe_key in ${sql([...emails.map((email) => `board-invite:${email}`), `board-role-switch:${stamp}`])}`;
+		if (savedRotation === null) await sql`delete from settings where key = 'board_rotation'`;
+		else if (savedRotation !== undefined) await sql`update settings set value = ${sql.json(savedRotation)} where key = 'board_rotation'`;
 		await sql`delete from board_members where email in ${sql(emails)}`;
 		await sql`update family_emails set roles = '{}' where email in ${sql(emails)}`;
 	}

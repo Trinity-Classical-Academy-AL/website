@@ -3,9 +3,11 @@ import type { NextStep, StepAction } from '../../../lib/next-step.ts';
 
 /** The one thing to do next for a prospective family (lib/next-step.ts): what, why, and the button that does it. */
 /** rowKey + contactedLabel: marking replied updates that Families row at once (data-optimistic), as Mark contacted did. */
-interface Props { step: NextStep; csrf: string; rowKey?: string; contactedLabel?: string }
-const { step, csrf, rowKey, contactedLabel } = Astro.props;
-const actions = [step.primary && { action: step.primary, main: true }, step.secondary && { action: step.secondary, main: false }].filter(Boolean) as { action: StepAction; main: boolean }[];
+/** limited (Board): only the Mark replied (contacted) button; every other next step is Admin's. */
+interface Props { step: NextStep; csrf: string; rowKey?: string; contactedLabel?: string; limited?: boolean }
+const { step, csrf, rowKey, contactedLabel, limited = false } = Astro.props;
+const actions = ([step.primary && { action: step.primary, main: true }, step.secondary && { action: step.secondary, main: false }].filter(Boolean) as { action: StepAction; main: boolean }[])
+	.filter(({ action }) => !limited || (action.kind !== 'link' && action.action === 'contacted'));
 // "?key=value" links open a sheet on this page, keeping its query (the Families list keeps ?family=…).
 const link = (href: string) => {
 	if (!href.startsWith('?')) return href;

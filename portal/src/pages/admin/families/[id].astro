@@ -21,6 +21,7 @@ import { applicationStatusLabel, schoolYearOf, formatChicago, incomingDate, inco
 import { loadFamily } from '../../../lib/pages/family.ts';
 import { stageLabel } from '../../../lib/pages/families.ts';
 import { canProposeTour, stepProposesTour } from '../../../lib/next-step.ts';
+import { boardOnly } from '../../../lib/board-access.ts';
 
 export const prerender = false;
 const family = Astro.locals.family;
@@ -29,8 +30,10 @@ const page = await loadFamily(Astro, family);
 if (page instanceof Response) return page;
 const { guardians, subject, householdName, displayName, self, csrf, error, students, emails, kids, tours, requests, directory, focus, feed, step, toast, contactedLabel, enrollDraft, enrolling, activity } = page;
 const enrolled = subject.roles.includes('guardian');
+// Board (lib/board-access.ts): notes and Contacted only; the editing buttons are hidden (and refused by the server).
+const limited = boardOnly(Astro.locals.roles ?? []);
 // No tour to change: the Tours panel offers one (unless the next step's button already does).
-const offerTour = !enrolled && !!directory && canProposeTour(directory) && !stepProposesTour(step);
+const offerTour = !limited && !enrolled && !!directory && canProposeTour(directory) && !stepProposesTour(step);
 // Grades staff pick are stored as 'K', '1'…; ones from applications read as typed ("Rising 6th").
 const gradeText = (grade: string) => grade === 'K' ? 'Kindergarten' : /^\d{1,2}$/.test(grade) ? `Grade ${grade}` : grade;
 const cap = (text: string) => text ? text[0].toUpperCase() + text.slice(1) : text;
@@ -58,14 +61,14 @@ const events: TimelineEntry[] = [
 ---
 <PortalLayout title={`${displayName} — TCA Portal`} current="/admin/families" roles={family.roles} name={family.name} email={family.email}>
 	<PageHeader>
-		<div><a class="back" href="/admin/families">Families</a><h1>{displayName}</h1><a class="sh-ic sh-open" href={`${self}?sheet=name`} aria-label="Edit family name" title="Edit family name"><Icon name="edit" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" /></a>{directory && <span class:list={['badge', enrolled ? 'b-green' : 'b-gray']}>{stageLabel(directory.stage)}</span>}</div>
+		<div><a class="back" href="/admin/families">Families</a><h1>{displayName}</h1>{!limited && <a class="sh-ic sh-open" href={`${self}?sheet=name`} aria-label="Edit family name" title="Edit family name"><Icon name="edit" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" /></a>}{directory && <span class:list={['badge', enrolled ? 'b-green' : 'b-gray']}>{stageLabel(directory.stage)}</span>}</div>
 		<Fragment slot="actions">
-			{!enrolled && <a class="btn btn-p btn-sm" href={`${self}?enroll=1`}>Mark as enrolled</a>}
+			{!enrolled && !limited && <a class="btn btn-p btn-sm" href={`${self}?enroll=1`}>Mark as enrolled</a>}
 		</Fragment>
 	</PageHeader>
 	{toast && <Toast>{toast}</Toast>}
 	{error && !page.tourRequest && !enrolling && !page.childFailed && <p class="alert alert-err" role="alert">{error}</p>}
-	{step && !enrolled && (step.key !== 'none' || step.primary || step.secondary) && <NextStepCard step={step} csrf={csrf} />}
+	{step && !enrolled && (step.key !== 'none' || step.primary || step.secondary) && <NextStepCard step={step} csrf={csrf} limited={limited} />}
 	<div class="dgrid">
 		<div class="dcol">
 			<section class="panel">
@@ -80,7 +83,7 @@ const events: TimelineEntry[] = [
 			</section>
 		</div>
 		<div class="dcol">
-			{requests.length > 0 && <section class="panel">
+			{requests.length > 0 && !limited && <section class="panel">
 				<div class="panel-h"><h2 class="h2">Join requests</h2></div>
 				<ul class="plist plist-tall">{requests.map((request) => {
 					const other = request.fromFamilyId === subject.id ? `${request.toName || request.toEmail}` : `${request.fromName || request.fromEmail}`;
@@ -102,7 +105,7 @@ const events: TimelineEntry[] = [
 				</dl>
 			</section>
 			<section class="panel">
-				<div class="panel-h"><h2 class="h2">Guardians</h2><a class="btn btn-s btn-sm" href={`${self}?sheet=guardian`}>Add guardian</a></div>
+				<div class="panel-h"><h2 class="h2">Guardians</h2>{!limited && <a class="btn btn-s btn-sm" href={`${self}?sheet=guardian`}>Add guardian</a>}</div>
 				<ul class="plist guardians">
 					{guardians.map((person) => (
 						<li>
@@ -113,7 +116,7 @@ const events: TimelineEntry[] = [
 				</ul>
 			</section>
 			<section class="panel">
-				<div class="panel-h"><h2 class="h2">{enrolled ? 'Students' : 'Children'}</h2>{enrolled ? <a class="btn btn-s btn-sm" href={`${self}?sheet=student`}>Add student</a> : <a class="btn btn-s btn-sm" href={`${self}?sheet=child`}>Add child</a>}</div>
+				<div class="panel-h"><h2 class="h2">{enrolled ? 'Students' : 'Children'}</h2>{limited ? null : enrolled ? <a class="btn btn-s btn-sm" href={`${self}?sheet=student`}>Add student</a> : <a class="btn btn-s btn-sm" href={`${self}?sheet=child`}>Add child</a>}</div>
 				{enrolled ? (
 					students.length === 0 ? <p class="panel-b mute">No students yet.</p> : <ul class="plist">{students.map((student) => <li data-row={student.id}><a class="plist-a" href={`${self}?student=${student.id}`}><strong>{student.name}</strong><span class="mute">{[student.grade && `Grade ${student.grade}`, student.teacher].filter(Boolean).join(' · ')}</span></a></li>)}</ul>
 				) : (
@@ -131,7 +134,7 @@ const events: TimelineEntry[] = [
 			</section>
 		</div>
 	</div>
-	{page.sheet === 'name' && <Sheet slot="overlay" openUrl={`${self}?sheet=name`} closeUrl={self} dialog={{ role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Edit family name' }}>
+	{page.sheet === 'name' && !limited && <Sheet slot="overlay" openUrl={`${self}?sheet=name`} closeUrl={self} dialog={{ role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Edit family name' }}>
 		<form method="post" data-enhance data-optimistic="close-sheet">
 			<SheetHeader closeHref={self}><h2 class="h2">Family name</h2></SheetHeader>
 			<SheetBody>
@@ -142,9 +145,9 @@ const events: TimelineEntry[] = [
 			<SheetFooter><span class="grow"></span><a class="btn btn-s" href={self}>Cancel</a><button class="btn btn-p" data-busy="Saving…">Save</button></SheetFooter>
 		</form>
 	</Sheet>}
-	{page.tourRequest && <TourRequestSheet slot="overlay" request={page.tourRequest} csrf={csrf} error={error} draft={page.tourDraft} openUrl={`${self}?tour=1`} closeUrl={self} />}
-	<StudentSheet slot="overlay" view={page} />
-	<GuardianSheet slot="overlay" view={page} />
-	{page.childSheet && <ChildSheet slot="overlay" child={page.childSheet} familyId={subject.id} name={displayName} csrf={csrf} error={page.childFailed ? error : undefined} openUrl={page.childSheet.id ? `${self}?child=${page.childSheet.id}` : `${self}?sheet=child`} closeUrl={self} />}
-	{enrollDraft && <EnrollSheet slot="overlay" familyId={subject.id} name={displayName} csrf={csrf} error={enrolling ? error : undefined} draft={enrollDraft} openUrl={`${self}?enroll=1`} closeUrl={self} />}
+	{page.tourRequest && !limited && <TourRequestSheet slot="overlay" request={page.tourRequest} csrf={csrf} error={error} draft={page.tourDraft} openUrl={`${self}?tour=1`} closeUrl={self} />}
+	{!limited && <StudentSheet slot="overlay" view={page} />}
+	{!limited && <GuardianSheet slot="overlay" view={page} />}
+	{page.childSheet && !limited && <ChildSheet slot="overlay" child={page.childSheet} familyId={subject.id} name={displayName} csrf={csrf} error={page.childFailed ? error : undefined} openUrl={page.childSheet.id ? `${self}?child=${page.childSheet.id}` : `${self}?sheet=child`} closeUrl={self} />}
+	{enrollDraft && !limited && <EnrollSheet slot="overlay" familyId={subject.id} name={displayName} csrf={csrf} error={enrolling ? error : undefined} draft={enrollDraft} openUrl={`${self}?enroll=1`} closeUrl={self} />}
 </PortalLayout>

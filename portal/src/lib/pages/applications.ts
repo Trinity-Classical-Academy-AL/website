@@ -1,4 +1,5 @@
 import type { AstroGlobal } from 'astro';
+import { boardActions } from '../board-access.ts';
 import { runActions } from '../actions.ts';
 import { csrfToken } from '../security.ts';
 import {
@@ -20,7 +21,8 @@ export async function loadApplications(Astro: AstroGlobal, staff: NonNullable<As
 	const by = Astro.locals.sessionEmail || staff.email || staff.name;
 	const base = new URL(Astro.url); base.searchParams.delete('app');
 	const closeUrl = base.pathname + base.search;
-	const result = await runActions(Astro, {
+	// Board reads applications but changes nothing here (lib/board-access.ts): no handlers for them.
+	const result = await runActions(Astro, boardActions(Astro.locals.roles ?? [], {
 		status: async (form) => {
 			const outcome = await setApplicationStatus(String(form.get('id') ?? ''), String(form.get('status') ?? ''), by);
 			return outcome.ok ? { redirect: Astro.url.pathname + Astro.url.search } : { error: outcome.error };
@@ -47,7 +49,7 @@ export async function loadApplications(Astro: AstroGlobal, staff: NonNullable<As
 			const outcome = await removeApplicationChild({ applicationId: String(form.get('id') ?? ''), childName: String(form.get('name') ?? '') });
 			return outcome.ok ? { redirect: Astro.url.pathname + Astro.url.search } : { error: outcome.error };
 		},
-	});
+	}));
 	if ('redirect' in result) return Astro.redirect(result.redirect, result.status);
 
 	await syncApplications();

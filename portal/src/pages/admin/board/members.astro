@@ -4,13 +4,13 @@ import Toast from '../../../components/ui/Toast.astro';
 import PortalLayout from '../../../layouts/PortalLayout.astro';
 import { runActions, toastFrom } from '../../../lib/actions.ts';
 import { csrfToken } from '../../../lib/security.ts';
-import { addBoardMember, listBoardMembers, removeBoardMember, setBoardMemberAdmin } from '@tca/school';
+import { addBoardMember, listBoardMembers, removeBoardMember, switchBoardMemberToBoard } from '@tca/school';
 
 /**
- * Board members: who is on the board, and Admin access for them (the same person-level
- * Admin role People uses). Adding someone makes their portal account if they have none.
- * Adding board members and giving or removing Admin take a super admin (as on People); with Admin, the board invite
- * is the one email they get.
+ * Board members: who is on the board. Adding someone grants the Board role (families, notes,
+ * Contacted, the schedule read only; never Admin) and makes their portal account if they have none.
+ * Adding, removing and Switch to Board take a super admin (as on People); the board invite is the one
+ * email they get. Board-only people never reach this page (lib/board-access.ts).
  */
 export const prerender = false;
 const family = Astro.locals.family;
@@ -21,24 +21,27 @@ const self = '/admin/board/members';
 const superAdmin = (Astro.locals.roles ?? []).includes('super_admin');
 const result = await runActions(Astro, {
 	add: async (form) => {
-		const outcome = await addBoardMember({ name: String(form.get('name') ?? ''), email: String(form.get('email') ?? ''), admin: form.get('admin') === 'yes', by, superAdmin });
+		const outcome = await addBoardMember({ name: String(form.get('name') ?? ''), email: String(form.get('email') ?? ''), by, superAdmin });
 		return outcome.ok ? { redirect: `${self}?added=1` } : { error: outcome.error };
 	},
-	admin: async (form) => {
-		const outcome = await setBoardMemberAdmin({ id: String(form.get('id') ?? ''), on: form.get('on') === 'yes', by, superAdmin });
-		return outcome.ok ? { redirect: `${self}?${form.get('on') === 'yes' ? 'granted' : 'revoked'}=1` } : { error: outcome.error };
+	// Admin from the earlier flow becomes Board. The confirm says it removes their Admin access.
+	switch: async (form) => {
+		const outcome = await switchBoardMemberToBoard({ id: String(form.get('id') ?? ''), by, superAdmin });
+		return outcome.ok ? { redirect: `${self}?switched=1` } : { error: outcome.error };
 	},
 	remove: async (form) => {
-		await removeBoardMember(String(form.get('id') ?? ''));
-		return { redirect: `${self}?removed=1` };
+		const outcome = await removeBoardMember({ id: String(form.get('id') ?? ''), by, superAdmin });
+		return outcome.ok ? { redirect: `${self}?removed=1` } : { error: outcome.error };
 	},
 });
 if ('redirect' in result) return Astro.redirect(result.redirect, result.status);
 const members = await listBoardMembers();
+const me = by.trim().toLowerCase();
 const toast = toastFrom(Astro.url, {
-	added: 'Board member saved.',
-	granted: 'Admin access added.', revoked: 'Admin access removed.', removed: 'Removed from the board.',
+	added: 'Board member saved. They have Board access.',
+	switched: 'Switched to Board. Their Admin access is removed.', removed: 'Removed from the board. Their Board access is removed.',
 });
+const who = (member: (typeof members)[number]) => member.name || member.email;
 ---
 <PortalLayout title="Board members — TCA Portal" current="/admin/board" roles={family.roles} name={family.name} email={family.email}>
 	<BoardHeader current="/admin/board/members" />
@@ -51,13 +54,13 @@ const toast = toastFrom(Astro.url, {
 				{members.length === 0 ? <p class="panel-b mute">No board members yet.</p> : <ul class="plist plist-tall">{members.map((member) => (
 					<li>
 						<span class="grow-trunc"><strong>{member.name || member.email}</strong> <span class="mute">{member.email}</span></span>
-						{member.admin ? <span class="badge b-green">Admin</span> : <span class="badge b-gray">No admin access</span>}
-						{superAdmin && <form method="post"><input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="admin" /><input type="hidden" name="id" value={member.id} /><input type="hidden" name="on" value={member.admin ? 'no' : 'yes'} />
-							{member.admin ? <button class="btn btn-g btn-sm" data-confirm={`Remove admin access for ${member.name || member.email}?`} data-confirm-yes="Remove admin">Remove admin</button> : <button class="btn btn-s btn-sm">Make admin</button>}
+						{member.admin ? <span class="badge b-green">{member.superAdmin ? 'Super admin' : 'Admin'}</span> : member.board ? <span class="badge b-green">Board</span> : <span class="badge b-gray">{member.hasAccount ? 'No access' : 'No account'}</span>}
+						{superAdmin && member.admin && member.email !== me && <form method="post"><input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="switch" /><input type="hidden" name="id" value={member.id} />
+							<button class="btn btn-s btn-sm" data-confirm={`Switch ${who(member)} to Board? This removes their Admin access${member.superAdmin ? ' (and Super admin)' : ''}: they keep Families, notes, Contacted and the schedule, and lose the rest of Admin.`} data-confirm-yes="Switch to Board" data-confirm-danger="">Switch to Board</button>
 						</form>}
-						<form method="post"><input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="remove" /><input type="hidden" name="id" value={member.id} />
-							<button class="btn btn-g btn-sm" data-confirm={`Take ${member.name || member.email} off the board list and the rotation? Their portal account and access stay.`} data-confirm-yes="Remove from board">Remove from board</button>
-						</form>
+						{superAdmin && <form method="post"><input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="remove" /><input type="hidden" name="id" value={member.id} />
+							<button class="btn btn-g btn-sm" data-confirm={`Take ${who(member)} off the board list and the rotation? Their Board access goes too; their portal account and any other access stay.`} data-confirm-yes="Remove from board">Remove from board</button>
+						</form>}
 					</li>
 				))}</ul>}
 			</section>
@@ -69,9 +72,8 @@ const toast = toastFrom(Astro.url, {
 					<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="add" />
 					<label class="field"><span class="lbl">Name</span><input class="inp" name="name" required maxlength="120" placeholder="First Last" /></label>
 					<label class="field"><span class="lbl">Email</span><input class="inp" type="email" name="email" required placeholder="name@example.com" /></label>
-					<label class="acc-opt"><input type="checkbox" name="admin" value="yes" checked /><span><strong>Add as admin</strong><span class="mute">Full Admin section: families, requests, notes and this schedule</span></span></label>
-					<p class="mute small">If they don’t have a portal account yet, we make one. With Admin, they get one email: a board invite with a sign-in link (see Emails).</p>
-					<div><button class="btn btn-p btn-sm" data-busy="Adding…">Add board member</button></div>
+					<p class="mute small">They get the Board role: Families, applications, notes and Contacted, and this schedule (read only). Not Admin. If they don’t have a portal account yet, we make one. They get one email: a board invite with a sign-in link (see Emails).</p>
+					<div><button class="btn btn-p btn-sm" data-busy="Adding…">Add as board member</button></div>
 				</form> : <p class="panel-b mute">Only a super admin can add board members. Board members get each interview request and the daily summary, with families’ contact details.</p>}
 			</section>
 		</div>

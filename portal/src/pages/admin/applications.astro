@@ -14,12 +14,15 @@ import { FilterSelect } from '../../components/FilterSelect.tsx';
 import { FieldSelect } from '../../components/FieldSelect.tsx';
 import { APPLICATION_STATUSES, CLOSED, ENROLLMENT_LABELS, PIPELINE, applicationStatusLabel, formatChicago, incomingDetailsText, inquiryDetailsText } from '@tca/school';
 import { loadApplications } from '../../lib/pages/applications.ts';
+import { boardOnly } from '../../lib/board-access.ts';
 
 export const prerender = false;
 const family = Astro.locals.family;
 if (!family) return Astro.redirect('/');
 const page = await loadApplications(Astro, family);
 if (page instanceof Response) return page;
+// Board reads applications; every change here is Admin's (the server refuses Board's posts).
+const readOnly = boardOnly(Astro.locals.roles ?? []);
 const { tab, current, upcoming, pastYears, year, status, q, visible, selected, searchText, href, closeUrl, counts, csrf, submitted, view, grades, days, reference, hasApplicationForm, classReach } = page;
 const tone = (value: string) => ['approved', 'application_submitted', 'accepted'].includes(value) ? 'b-green' : value === 'interview' ? 'b-gold' : 'b-gray';
 const kidTone = (value: string | null) => value === 'enrolled' ? 'b-green' : value === 'waitlisted' ? 'b-gold' : 'b-gray';
@@ -50,9 +53,11 @@ const ENROLL_EMAILS = JSON.stringify({
 			{ href: '/admin/applications?tab=current', label: `${current} · Current · ${counts.current}`, current: tab === 'current' },
 			{ href: '/admin/applications?tab=past', label: `Past years · ${counts.past}`, current: tab === 'past' },
 		]} />
-		<Fragment slot="actions"><a class="btn btn-s btn-sm" href={`/admin/applications-export${tab === 'past' ? '' : `?year=${encodeURIComponent(tab === 'current' ? current : upcoming)}`}`}>Export CSV</a></Fragment>
+		{!readOnly && <Fragment slot="actions"><a class="btn btn-s btn-sm" href={`/admin/applications-export${tab === 'past' ? '' : `?year=${encodeURIComponent(tab === 'current' ? current : upcoming)}`}`}>Export CSV</a></Fragment>}
 	</PageHeader>
 	{page.error && <p class="alert alert-err" role="alert">{page.error}</p>}
+	{/* Board: read only. Every post form on this page (stage, enrollment, children, notes, reference) is hidden. */}
+	{readOnly && <style is:inline set:html={'form[method="post"]:not([action="/sign-out"]), [data-board-pick] { display: none !important; }'} />}
 	<form class="tools" method="get" data-local-search={!q ? true : undefined}>
 		{tab !== 'upcoming' && <input type="hidden" name="tab" value={tab} />}
 		{['status', 'year', 'view'].map((key) => Astro.url.searchParams.get(key) && <input type="hidden" name={key} value={Astro.url.searchParams.get(key)} />)}
@@ -71,7 +76,7 @@ const ENROLL_EMAILS = JSON.stringify({
 				<section class="board-col" data-stage={column.key}>
 					<h2 class="board-h"><span>{column.label}</span><span class="mute" data-count>{column.apps.length}</span></h2>
 					<div class="board-cards">{column.apps.map((app) => (
-						<a class="board-card" href={href({ app: app.id })} draggable="true" data-app={app.id} data-status={app.status} data-search-row={searchText(app)}>
+						<a class="board-card" href={href({ app: app.id })} draggable={readOnly ? 'false' : 'true'} data-app={app.id} data-status={app.status} data-search-row={searchText(app)}>
 							<span class="board-card-h"><strong>{familyName(app)}</strong><svg class="board-grip" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.6" /><circle cx="15" cy="6" r="1.6" /><circle cx="9" cy="12" r="1.6" /><circle cx="15" cy="12" r="1.6" /><circle cx="9" cy="18" r="1.6" /><circle cx="15" cy="18" r="1.6" /></svg></span>
 							<span class="mute">{kidsText(app) || 'No children listed'}</span>
 							{app.interviewWhen && column.key === 'interview' && <span class="board-iv">{app.interviewWhen.replace(/, \d{4}/, '')}</span>}

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { db, dbReady, getFamily, issueFamilySession, FAMILY_COOKIE } from '@tca/school';
+import { db, dbReady, getFamily, issueFamilySession, sessionAccess, FAMILY_COOKIE } from '@tca/school';
 import { isLocalDev } from '../../../packages/school/src/dev/local-guard.ts';
 import { DEV_ACCOUNTS } from '../../../packages/school/src/dev/accounts.ts';
 import { landingAfterAuth, originOk } from '../lib/security.ts';
@@ -33,8 +33,10 @@ export async function devLogin(context: APIContext): Promise<Response> {
   const [family] = await db()`select id, roles from families where lower(email) = ${account.email}`;
   if (!family) return new Response('Run npm run dev:seed first.', {status:409});
   context.cookies.set(FAMILY_COOKIE, issueFamilySession(String(family.id), account.email), options);
-  // Like every sign-in: back to the page that asked for it, else the role's home.
-  return context.redirect(landingAfterAuth(context.cookies, family.roles, account.email),303);
+  // Like every sign-in: back to the page that asked for it, else the role's home. The person's own
+  // access counts too (the board account has Board on its sign-in email, not on the household).
+  const access = await sessionAccess(String(family.id), account.email);
+  return context.redirect(landingAfterAuth(context.cookies, [...new Set([...(family.roles ?? []), ...access.roles])], account.email),303);
 }
 
 export async function withDevTools(context: APIContext, next: () => Promise<Response>): Promise<Response> {

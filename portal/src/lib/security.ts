@@ -34,6 +34,8 @@ export function studentPathAllowed(path: string): boolean {
 export function roleHome(roles: string[], sessionEmail = ''): string {
 	if (roles.includes('student')) return '/s';
 	if (roles.includes('admin')) return '/admin';
+	// Board without Admin: Families is their page (Overview isn't open to them).
+	if (roles.includes('board')) return '/admin/families';
 	if (roles.includes('staff')) return '/staff';
 	if (roles.includes('guardian')) return '/g';
 	return '/home';

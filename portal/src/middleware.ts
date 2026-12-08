@@ -1,6 +1,7 @@
 import { defineMiddleware } from 'astro:middleware';
 import { getFamily, publicDocExists, publicFileExists, publicPastDocExists, readFamilySession, sessionAccess, withDatabaseTiming } from '@tca/school';
 import { originOk, rememberNext, landingAfterAuth, signInRedirect, studentPathAllowed, wantsTour } from './lib/security.ts';
+import { boardAllows, boardOnly } from './lib/board-access.ts';
 
 /**
  * Public documents open without sign-in: a written one's reader (/documents/<slug>), its previous
@@ -78,7 +79,25 @@ const handleRequest = defineMiddleware(async (context, next) => {
 	}
 	// Access is the role alone: which email someone signed in with doesn't matter.
 	const adminSession = context.locals.roles.includes('admin');
-	if (path.startsWith('/admin') && !adminSession) return context.redirect('/no-access');
+	// Board without Admin: only the routes and actions in lib/board-access.ts (default deny). A refused
+	// page is a 403 showing the no-access page (not a redirect); a refused post or data request is a plain 403.
+	const boardSession = boardOnly(context.locals.roles);
+	const adminPath = path === '/admin' || path.startsWith('/admin/');
+	if (adminPath && boardSession) {
+		const action = context.request.method === 'POST' ? await postedAction(context.request) : '';
+		if (!boardAllows({ path, method: context.request.method, action, search: context.url.searchParams })) {
+			if (path.startsWith('/admin/api/')) return Response.json({ error: 'You don’t have access to this.' }, { status: 403 });
+			if (context.request.method !== 'GET' && context.request.method !== 'HEAD') return new Response('You don’t have access to do that.', { status: 403, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+			context.locals.denied = true;
+			const page = await next('/no-access');
+			const headers = new Headers(page.headers);
+			headers.set('Cache-Control', 'private, no-cache');
+			headers.set('Netlify-CDN-Cache-Control', 'no-store');
+			return new Response(page.body, { status: 403, headers });
+		}
+	}
+	// Board reaches here only for what boardAllows let through above.
+	if (path.startsWith('/admin') && !adminSession && !(boardSession && adminPath)) return context.redirect('/no-access');
 	// People (everyone's access) and Hiring are for super admins only.
 	const superOnly = ['/admin/people', '/admin/staff', '/admin/hiring'].some((root) => path === root || path.startsWith(`${root}/`) || path.startsWith(`${root}-`));
 	if (superOnly && !context.locals.roles.includes('super_admin')) return context.redirect('/no-access');
@@ -108,3 +127,13 @@ const handleRequest = defineMiddleware(async (context, next) => {
 	}
 	return response;
 });
+
+/** The posted form's action field, read from a copy so the page still gets the whole body. '' when there is none or it can't be read. */
+async function postedAction(request: Request): Promise<string> {
+	try {
+		const value = (await request.clone().formData()).get('action');
+		return typeof value === 'string' ? value : '';
+	} catch {
+		return '';
+	}
+}

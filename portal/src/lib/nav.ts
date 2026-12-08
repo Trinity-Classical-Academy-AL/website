@@ -53,6 +53,10 @@ export function navSections({ roles, applying = false, teaching = false }: NavIn
 			// The board's on-call rotation, members and email previews (/admin/board/*).
 			{ href: '/admin/board', label: 'Board', icon: 'calendar' },
 			...(has('super_admin') ? [{ href: '/admin/hiring', label: 'Hiring', icon: 'student' }, { href: '/admin/people', label: 'People', icon: 'lock' }] : []),
+		] }] : has('board') ? [{ key: 'admin' as const, label: 'Board', items: [
+			// Board without Admin (lib/board-access.ts): families, their applications and the on-call schedule.
+			{ href: '/admin/families', label: 'Families', icon: 'families' }, { href: '/admin/applications', label: 'Applications', icon: 'application' },
+			{ href: '/admin/board', label: 'Board', icon: 'calendar' },
 		] }] : []),
 		// Finance: its own role, like Developer. Admin alone doesn't see it.
 		...(has('finance') ? [{ key: 'finance' as const, label: 'Finance', items: [

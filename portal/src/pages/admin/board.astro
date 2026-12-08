@@ -16,9 +16,15 @@ const family = Astro.locals.family;
 if (!family) return Astro.redirect('/');
 const csrf = csrfToken(Astro.cookies, Astro.url.protocol === 'https:');
 const by = Astro.locals.sessionEmail || family.email;
+// Rotation editing is Admin's (super admins have Admin too). Board sees the schedule read only;
+// the middleware refuses their posts as well (lib/board-access.ts).
+const roles = Astro.locals.roles ?? [];
+const canEdit = roles.includes('admin');
+const readOnly = 'Only an admin can change the rotation.';
 const result = await runActions(Astro, {
 	// The order as listed, with one person moved up/down, added or taken out.
 	order: async (form) => {
+		if (!canEdit) return { error: readOnly };
 		const ids = form.getAll('id').map(String);
 		const move = String(form.get('move') ?? ''), [verb, target] = move.split(':');
 		const at = ids.indexOf(target);
@@ -30,6 +36,7 @@ const result = await runActions(Astro, {
 		return { redirect: '/admin/board?saved=1' };
 	},
 	override: async (form) => {
+		if (!canEdit) return { error: readOnly };
 		const outcome = await setOnCallOverride({ weekStart: String(form.get('week') ?? ''), memberId: String(form.get('member') ?? ''), by });
 		return outcome.ok ? { redirect: '/admin/board?swapped=1' } : { error: outcome.error };
 	},
@@ -60,14 +67,14 @@ const week = (start: string) => `Week of ${new Date(`${start}T12:00:00Z`).toLoca
 				<ul class="plist">{upcoming.map((item, index) => (
 					<li>
 						<span class="grow-trunc"><strong>{who(item.member)}</strong> <span class="mute">· {week(item.weekStart)}{index === 0 ? ' (this week)' : ''}</span>{item.override && <span class="badge b-gold">Swapped</span>}</span>
-						<form method="post" class="board-swap">
+						{canEdit && <form method="post" class="board-swap">
 							<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="override" /><input type="hidden" name="week" value={item.weekStart} />
 							<select class="inp inp-sm" name="member" aria-label={`Who is on call, ${week(item.weekStart)}`}>
 								<option value="">{item.override ? 'Back to rotation' : 'Rotation'}</option>
 								{members.map((member) => <option value={member.id} selected={item.override && item.member?.id === member.id}>{member.name || member.email}</option>)}
 							</select>
 							<button class="btn btn-s btn-sm">Set</button>
-						</form>
+						</form>}
 					</li>
 				))}</ul>
 			</section>
@@ -75,7 +82,12 @@ const week = (start: string) => `Week of ${new Date(`${start}T12:00:00Z`).toLoca
 		<div class="dcol">
 			<section class="panel">
 				<div class="panel-h"><h2 class="h2">Rotation order</h2></div>
-				{members.length === 0 ? <p class="panel-b mute">No board members yet. <a href="/admin/board/members">Add board members</a> first.</p> : <>
+				{!canEdit ? (order.length === 0 ? <p class="panel-b mute">No one is in the rotation yet.</p> : <>
+					<ol class="plist board-order">{order.map((member, index) => (
+						<li><span class="mute board-n">{index + 1}</span><span class="grow-trunc"><strong>{member.name || member.email}</strong> <span class="mute">{member.email}</span></span></li>
+					))}</ol>
+					<p class="panel-b soft">Number 1 was on call the week the order was set, then down the list, one week each. An admin sets the order and swaps.</p>
+				</>) : (members.length === 0 ? <p class="panel-b mute">No board members yet. <a href="/admin/board/members">Add board members</a> first.</p> : <>
 					{order.length === 0 ? <p class="panel-b mute">No one is in the rotation yet. Add people below; the first one is on call this week.</p> : (
 						<form method="post">
 							<input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="order" />
@@ -100,7 +112,7 @@ const week = (start: string) => `Week of ${new Date(`${start}T12:00:00Z`).toLoca
 						{members.map((member) => <button class="btn btn-s btn-sm" name="move" value={`in:${member.id}`}>{member.name || member.email}</button>)}
 					</form>}
 					<p class="panel-b soft">Saving the order starts it this week: number 1 is on call now, then down the list, one week each.</p>
-				</>}
+				</>)}
 			</section>
 		</div>
 	</div>

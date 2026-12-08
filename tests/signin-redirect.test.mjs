@@ -69,7 +69,11 @@ test('every sign-in lands on the remembered page once', () => {
 test('dev role switcher returns to the remembered page like every other sign-in', () => {
 	const login = readFileSync(new URL('../portal/src/dev/login.ts', import.meta.url), 'utf8');
 	assert.doesNotMatch(login, /roleHome/);
-	assert.equal(login.match(/landingAfterAuth\(context\.cookies/g)?.length, 2);
+	// The fresh-family path calls landingAfterAuth directly; dev accounts go through signInLanding (lib/landing.ts),
+	// which is landingAfterAuth with the person's own access, as on every real sign-in.
+	assert.equal(login.match(/landingAfterAuth\(context\.cookies/g)?.length, 1);
+	assert.equal(login.match(/signInLanding\(context\.cookies/g)?.length, 1);
+	assert.match(readFileSync(new URL('../portal/src/lib/landing.ts', import.meta.url), 'utf8'), /return landingAfterAuth\(cookies, roles, email\)/);
 });
 
 test('email link carries the return through the token, even in another browser', async (t) => {

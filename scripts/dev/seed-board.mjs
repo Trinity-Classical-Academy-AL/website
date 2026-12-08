@@ -1,6 +1,6 @@
 // Fake board members for a local database only (board1..board4@example.com), in the on-call rotation.
 // Usage: DEV_LOCAL=1 DATABASE_URL=postgres://…@127.0.0.1:<port>/<db> node scripts/dev/seed-board.mjs
-// Sends nothing: each "invite" is saved to the board outbox as a preview.
+// Sends nothing: local mode records each invite in the board outbox as "logged" (never sent).
 import { assertLocalDev } from '../../packages/school/src/dev/local-guard.ts';
 
 assertLocalDev();
@@ -11,7 +11,7 @@ const FAKE = [
 ];
 const ids = [];
 for (const [name, email] of FAKE) {
-	const added = await addBoardMember({ name, email, admin: true, by: 'dev-seed' });
+	const added = await addBoardMember({ name, email, admin: true, by: 'dev-seed', superAdmin: true });
 	if (!added.ok) throw new Error(added.error);
 	ids.push(added.id);
 }

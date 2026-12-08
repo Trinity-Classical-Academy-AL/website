@@ -3,7 +3,8 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 
 // Board on-call rotation: weeks start Monday 00:00 America/Chicago, a one-week override wins,
-// and each interview request makes exactly one outbox email (never sent) from every entry point.
+// and each interview request makes exactly one outbox email from every entry point (here: logged or
+// skipped, never sent: this process has no Resend key and is not production; see board-email.test.mjs).
 
 after(async () => { if (process.env.DATABASE_URL) { const { db } = await import('@tca/school'); await db().end({ timeout: 1 }); } });
 
@@ -36,9 +37,10 @@ test('contactedNote names the person and the Chicago date', async () => {
 	assert.equal(contactedNote('Morgan Ellis', new Date('2026-12-08T15:00:00Z')), 'Contacted by Morgan Ellis on Dec 8, 2026');
 });
 
-test('interview requests: one outbox email per request from both entry points, nothing sent; old and prior-year skipped', async (t) => {
+test('interview requests: one outbox email per request from both entry points, nothing sent here; old and prior-year skipped', async (t) => {
 	if (!process.env.DATABASE_URL) return t.skip('DATABASE_URL is not set');
 	process.env.INQUIRY_AUTOREPLY = 'off';
+	delete process.env.RESEND_API_KEY;
 	const { db, dbReady, createInquiry, notifyOnCallOfInterview } = await import('@tca/school');
 	const { upsertIncoming } = await import('../packages/school/src/incoming/repository.ts');
 	await dbReady();
@@ -61,7 +63,7 @@ test('interview requests: one outbox email per request from both entry points, n
 		assert.equal(outbox.filter((item) => item.related_id === portal.id).length, 1);
 		assert.equal(outbox.filter((item) => item.related_id === first.id).length, 1);
 		assert.equal(outbox.filter((item) => item.related_id === prior.id).length, 0);
-		assert.ok(outbox.every((item) => item.kind === 'oncall-interview' && item.status === 'not-sent'));
+		assert.ok(outbox.every((item) => item.kind === 'oncall-interview' && ['logged', 'skipped'].includes(item.status)));
 		assert.match(outbox[0].body_text, /call them today, then click Contacted/);
 		assert.deepEqual(await notifyOnCallOfInterview(first.id), { saved: false, reason: 'duplicate' });
 		assert.equal((await sql`select count(*)::int as n from email_log`)[0].n, emailsBefore, 'no email path was used');

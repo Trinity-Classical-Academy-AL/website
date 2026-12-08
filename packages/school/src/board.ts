@@ -1,21 +1,22 @@
 import { randomUUID } from 'node:crypto';
 import { db, dbReady } from './db.ts';
-import { portalOrigin } from './email.ts';
+import { portalOrigin, sendEmail } from './email.ts';
+import { isLocalDev } from './dev/local-guard.ts';
 import { grantAccess, setPersonAccess } from './access.ts';
 import { addDays, chicagoToday, formatChicago, formatLongDate } from './time.ts';
 import { incomingDetailsText, object } from './incoming/model.ts';
 import { inquiryDetailsText } from './interview.ts';
 
 /**
- * The board's weekly on-call rotation and the emails it would get. Nothing here sends:
- * every board email is composed, logged to the console as "not sent" and kept in
- * board_outbox, which admins read at /admin/board/outbox. Weeks start Monday 00:00
+ * The board's weekly on-call rotation and its emails. Every board email is written to
+ * board_outbox (a log admins read at /admin/board/outbox) and sent, at most once, by
+ * deliverOutbox, only to a board member, only in production. Weeks start Monday 00:00
  * America/Chicago. See docs/board-rotation-design.md.
  */
 
 export type BoardMember = { id: string; email: string; name: string; admin: boolean; hasAccount: boolean };
 export type BoardWeek = { weekStart: string; member: BoardMember | null; override: boolean };
-export type OutboxEmail = { id: string; createdAt: string; kind: string; toEmail: string; toName: string; subject: string; body: string; relatedId: string; status: string };
+export type OutboxEmail = { id: string; createdAt: string; kind: string; toEmail: string; toName: string; subject: string; body: string; relatedId: string; status: string; error: string; sentAt: string };
 type Rotation = { order: string[]; anchor: string };
 
 const ROTATION_KEY = 'board_rotation';
@@ -102,36 +103,143 @@ export async function currentOnCall(now = new Date()): Promise<BoardMember | nul
 	return (await boardSchedule(1, now)).current.member;
 }
 
-// ---- Outbox: saved, never sent ----
+// ---- Outbox: the log of every board email, and the one place that sends them ----
 
-async function saveOutbox(input: { kind: string; dedupeKey: string; toEmail: string; toName: string; subject: string; body: string; relatedId?: string; replace?: boolean }): Promise<{ saved: boolean; id: string }> {
+type Env = Record<string, string | undefined>;
+type Send = typeof sendEmail;
+/** Test seam and scheduler options: the clock, the environment and the email transport. */
+export type BoardSendOptions = { now?: Date; env?: Env; send?: Send; timeoutMs?: number };
+
+/** A send that takes longer than this is recorded as failed so ingest and the forms never hang on Resend. */
+const SEND_TIMEOUT_MS = 10_000;
+
+const TEMPLATES: Record<string, 'board.oncall-interview' | 'board.daily-summary' | 'board.invite'> = {
+	'oncall-interview': 'board.oncall-interview', 'daily-summary': 'board.daily-summary', 'board-invite': 'board.invite',
+};
+
+/**
+ * Why a board email may not really go out here, or '' when it may: the BOARD_EMAILS=off kill switch,
+ * local dev, no Resend key, or not production (deploy previews). Production is marked the same way the
+ * Formaloo ingest marks it: CONTEXT=production or INCOMING_PRODUCTION=yes (scoped to production only).
+ */
+export function boardSendBlocked(env: Env = process.env): string {
+	if (/^(off|false|0|no)$/i.test((env.BOARD_EMAILS ?? '').trim())) return 'BOARD_EMAILS=off';
+	if (isLocalDev(env) || env.DEV_LOCAL === '1') return 'local';
+	if (!env.RESEND_API_KEY) return 'no RESEND_API_KEY';
+	if (env.CONTEXT !== 'production' && env.INCOMING_PRODUCTION !== 'yes') return 'not production';
+	return '';
+}
+
+const oneLine = (value: string, max = 200) => value.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, max);
+
+async function saveOutbox(input: { kind: string; dedupeKey: string; toEmail: string; toName: string; subject: string; body: string; relatedId?: string; status?: string; error?: string; replace?: boolean }): Promise<{ saved: boolean; id: string }> {
 	await dbReady();
-	const id = randomUUID();
+	const id = randomUUID(), status = input.status ?? 'queued', error = input.error ?? '', subject = oneLine(input.subject);
 	const rows = input.replace
-		? await db()`insert into board_outbox (id, kind, dedupe_key, to_email, to_name, subject, body_text, related_id) values (${id}, ${input.kind}, ${input.dedupeKey}, ${input.toEmail}, ${input.toName}, ${input.subject}, ${input.body}, ${input.relatedId ?? ''})
-			on conflict (dedupe_key) do update set to_email = excluded.to_email, to_name = excluded.to_name, subject = excluded.subject, body_text = excluded.body_text, created_at = now() returning id`
-		: await db()`insert into board_outbox (id, kind, dedupe_key, to_email, to_name, subject, body_text, related_id) values (${id}, ${input.kind}, ${input.dedupeKey}, ${input.toEmail}, ${input.toName}, ${input.subject}, ${input.body}, ${input.relatedId ?? ''})
+		? await db()`insert into board_outbox (id, kind, dedupe_key, to_email, to_name, subject, body_text, related_id, status, error) values (${id}, ${input.kind}, ${input.dedupeKey}, ${input.toEmail}, ${input.toName}, ${subject}, ${input.body}, ${input.relatedId ?? ''}, ${status}, ${error})
+			on conflict (dedupe_key) do update set to_email = excluded.to_email, to_name = excluded.to_name, subject = excluded.subject, body_text = excluded.body_text, created_at = now()
+			where board_outbox.status = 'preview' returning id`
+		: await db()`insert into board_outbox (id, kind, dedupe_key, to_email, to_name, subject, body_text, related_id, status, error) values (${id}, ${input.kind}, ${input.dedupeKey}, ${input.toEmail}, ${input.toName}, ${subject}, ${input.body}, ${input.relatedId ?? ''}, ${status}, ${error})
 			on conflict (dedupe_key) do nothing returning id`;
 	if (!rows.length) return { saved: false, id: '' };
-	console.info(`[board outbox] saved, not sent ${JSON.stringify({ to: input.toEmail || '(no on-call member)', subject: input.subject })}`);
 	return { saved: true, id: String(rows[0].id) };
+}
+
+/** Resend's id for the email just logged (sendEmail keeps it in email_log); '' when it can't be read. */
+async function resendIdFor(to: string, subject: string): Promise<string> {
+	try {
+		const [row] = await db()`select resend_id from email_log where recipient = ${to} and subject = ${subject.slice(0, 300)} and delivered and at > now() - interval '5 minutes' order by at desc limit 1`;
+		return String(row?.resend_id ?? '');
+	} catch { return ''; }
+}
+
+async function finish(id: string, status: string, fields: { error?: string; providerId?: string } = {}): Promise<string> {
+	await db()`update board_outbox set status = ${status}, error = ${(fields.error ?? '').slice(0, 500)}, provider_id = ${fields.providerId ?? ''},
+		sent_at = ${status === 'sent' ? new Date() : null} where id = ${id}`;
+	return status;
+}
+
+/**
+ * Send one queued outbox row, at most once, and record what happened. The only function that sends a
+ * board email. It claims the row first (queued -> sending in one update), so a webhook retry, the
+ * catch-up sync or two scheduler instances can never send the same row twice. The recipient must be a
+ * single address on board_members, else it is refused: no family, guardian or inquirer is ever emailed.
+ * Never throws; returns the row's final status.
+ */
+export async function deliverOutbox(id: string, options: BoardSendOptions = {}): Promise<string> {
+	try {
+		if (!uuid(id)) return 'missing';
+		await dbReady();
+		const [row] = await db()`update board_outbox set status = 'sending', claimed_at = now() where id = ${id} and status = 'queued' returning *`;
+		if (!row) return 'already-claimed';
+		const to = String(row.to_email).trim().toLowerCase();
+		if (!to) return await finish(id, 'skipped', { error: 'no one on call' });
+		const [member] = /^[^\s@,;<>]+@[^\s@,;<>]+$/.test(to) ? await db()`select 1 from board_members where email = ${to}` : [];
+		if (!member) {
+			console.error('[board] refused to email a non-board address', id);
+			return await finish(id, 'skipped', { error: 'refused: recipient is not a board member' });
+		}
+		const env = options.env ?? process.env;
+		const blocked = boardSendBlocked(env);
+		if (blocked) {
+			console.info(`[board outbox] logged, not sent (${blocked}) ${JSON.stringify({ to, subject: row.subject })}`);
+			return await finish(id, 'logged', { error: blocked });
+		}
+		let result: Awaited<ReturnType<Send>>;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('send timed out; may or may not have been delivered')), options.timeoutMs ?? SEND_TIMEOUT_MS); });
+			result = await Promise.race([(options.send ?? sendEmail)({ to, subject: String(row.subject), text: String(row.body_text), template: TEMPLATES[String(row.kind)] ?? 'board.oncall-interview' }), timeout]);
+		} catch (error) {
+			console.error('[board] send failed; recorded.', id, error);
+			return await finish(id, 'failed', { error: error instanceof Error ? error.message : String(error) });
+		} finally { clearTimeout(timer); }
+		if (!result.delivered) return await finish(id, 'failed', { error: result.reason || 'not delivered' });
+		// Sent: if recording that fails, the outer catch returns 'error' and the row stays 'sending' (never resent).
+		return await finish(id, 'sent', { providerId: await resendIdFor(to, String(row.subject)) });
+	} catch (error) {
+		console.error('[board] outbox delivery could not run.', id, error);
+		return 'error';
+	}
+}
+
+/**
+ * Clean up after crashes (run by the board-daily-summary function on each invocation):
+ * - queued rows 5 minutes to 2 days old (the process died between saving and sending): send them now;
+ *   deliverOutbox's claim still guarantees at most one send.
+ * - queued rows older than 2 days: skipped as expired (a "call today" email that late helps no one).
+ * - rows stuck in 'sending' over 10 minutes (killed mid-send): marked failed, never resent, since
+ *   Resend may already have delivered them.
+ */
+export async function sweepBoardOutbox(options: BoardSendOptions = {}): Promise<{ sent: number; interrupted: number; expired: number }> {
+	await dbReady();
+	const interrupted = await db()`update board_outbox set status = 'failed', error = 'interrupted during send; may or may not have been delivered'
+		where status = 'sending' and claimed_at < now() - interval '10 minutes' returning id`;
+	const expired = await db()`update board_outbox set status = 'skipped', error = 'expired before it could be sent'
+		where status = 'queued' and created_at < now() - interval '2 days' returning id`;
+	const due = await db()`select id from board_outbox where status = 'queued' and created_at < now() - interval '5 minutes' order by created_at limit 10`;
+	let sent = 0;
+	for (const row of due) if (await deliverOutbox(String(row.id), options) === 'sent') sent++;
+	return { sent, interrupted: interrupted.length, expired: expired.length };
 }
 
 export async function listOutbox(limit = 100): Promise<OutboxEmail[]> {
 	await dbReady();
 	const rows = await db()`select * from board_outbox order by created_at desc, id limit ${limit}`;
-	return rows.map((row) => ({ id: String(row.id), createdAt: iso(row.created_at), kind: String(row.kind), toEmail: String(row.to_email), toName: String(row.to_name), subject: String(row.subject), body: String(row.body_text), relatedId: String(row.related_id), status: String(row.status) }));
+	return rows.map((row) => ({ id: String(row.id), createdAt: iso(row.created_at), kind: String(row.kind), toEmail: String(row.to_email), toName: String(row.to_name), subject: String(row.subject), body: String(row.body_text), relatedId: String(row.related_id), status: String(row.status), error: String(row.error ?? ''), sentAt: row.sent_at ? iso(row.sent_at) : '' }));
 }
 
 const firstName = (member: { name: string; email: string }) => (member.name.trim().split(/\s+/)[0] || member.email);
 const isNew = (status: string) => status === 'new';
 
 /**
- * Email the on-call board member about one new interview request (saved to the outbox, not sent).
- * Called right after an interview request is saved, from every entry point. One request, one email:
- * the outbox key is the inquiry id. Old, prior-year, already-handled and current-family rows are skipped.
+ * Email the on-call board member about one new interview request. Called right after an interview
+ * request is saved, from every entry point. One request, one email: the outbox key is the inquiry id.
+ * Old, prior-year, already-handled and current-family rows are skipped; with no one on call the row is
+ * recorded as skipped and nothing is sent.
  */
-export async function notifyOnCallOfInterview(inquiryId: string, now = new Date()): Promise<{ saved: boolean; reason?: string }> {
+export async function notifyOnCallOfInterview(inquiryId: string, options: BoardSendOptions = {}): Promise<{ saved: boolean; reason?: string; status?: string }> {
+	const now = options.now ?? new Date();
 	if (!uuid(inquiryId)) return { saved: false, reason: 'bad-id' };
 	await dbReady();
 	const [row] = await db()`select * from inquiries where id = ${inquiryId}`;
@@ -142,13 +250,13 @@ export async function notifyOnCallOfInterview(inquiryId: string, now = new Date(
 	const member = await currentOnCall(now);
 	const details = object(row.details);
 	const asked = (row.external_source ? incomingDetailsText(details) : inquiryDetailsText(details as never)).trim();
-	const name = String(row.name || row.email);
+	const name = oneLine(String(row.name || row.email), 120);
 	const subject = `Call today: ${name} requested an interview`;
 	const body = [
 		`Hi ${member ? firstName(member) : 'there'},`,
 		'',
 		member ? `You’re the on-call board member this week (week of ${formatLongDate(weekStartOf(now))}). A family just requested an interview.`
-			: 'No board member is on call this week, so this went nowhere. Set the rotation at /admin/board.',
+			: 'No board member is on call this week, so this was not sent. Set the rotation at /admin/board.',
 		'',
 		`Family: ${name}`,
 		`Asked for: An interview${row.external_source === 'formaloo' ? ' (Formaloo “Request an Interview” form)' : ' (portal interview form)'}`,
@@ -162,8 +270,10 @@ export async function notifyOnCallOfInterview(inquiryId: string, now = new Date(
 		'',
 		'Please call them today, then click Contacted on their record so the rest of the board knows.',
 	].join('\n');
-	const result = await saveOutbox({ kind: 'oncall-interview', dedupeKey: `oncall-interview:${row.id}`, toEmail: member?.email ?? '', toName: member?.name ?? '', subject, body, relatedId: String(row.id) });
-	return result.saved ? { saved: true } : { saved: false, reason: 'duplicate' };
+	const saved = await saveOutbox({ kind: 'oncall-interview', dedupeKey: `oncall-interview:${row.id}`, toEmail: member?.email ?? '', toName: member?.name ?? '', subject, body, relatedId: String(row.id),
+		...(member ? {} : { status: 'skipped', error: 'no one on call' }) });
+	if (!saved.saved) return { saved: false, reason: 'duplicate' };
+	return { saved: true, status: member ? await deliverOutbox(saved.id, options) : 'skipped' };
 }
 
 /** Never let a board email break saving a family's request. */
@@ -211,23 +321,60 @@ export async function composeBoardDailySummary(now = new Date()): Promise<{ subj
 	return { subject: `Daily summary, ${day}: ${count} new`, body, toEmail: member?.email ?? '', toName: member?.name ?? '', count };
 }
 
-/** What a daily scheduled job would call (none is wired): compose today's summary into the outbox, never send. */
-export async function runBoardDailySummary(now = new Date()): Promise<{ saved: boolean; id: string }> {
+/** The hour (0-23) on the America/Chicago clock at `now` (CST or CDT, whichever is in effect). */
+export function chicagoHour(now = new Date()): number {
+	return Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: '2-digit', hourCycle: 'h23' }).format(now));
+}
+
+/**
+ * The daily summary goes at 7 AM Central. Netlify cron is UTC with no DST, so the function is scheduled
+ * at both 12:00 and 13:00 UTC and only the run that lands in the 7 o'clock Chicago hour proceeds:
+ * CST (UTC-6, Nov-Mar) 13:00 UTC = 7:00 AM; CDT (UTC-5, Mar-Nov) 12:00 UTC = 7:00 AM.
+ */
+export function boardSummaryDue(now = new Date()): boolean {
+	return chicagoHour(now) === 7;
+}
+
+/** "Preview today's summary" (admin button): compose into the outbox as a preview. Never sends. */
+export async function previewBoardDailySummary(now = new Date()): Promise<{ saved: boolean; id: string }> {
 	const summary = await composeBoardDailySummary(now);
-	return saveOutbox({ kind: 'daily-summary', dedupeKey: `daily-summary:${chicagoToday(now)}`, toEmail: summary.toEmail, toName: summary.toName, subject: summary.subject, body: summary.body, replace: true });
+	const saved = await saveOutbox({ kind: 'daily-summary', dedupeKey: `daily-summary-preview:${chicagoToday(now)}`, toEmail: summary.toEmail, toName: summary.toName, subject: summary.subject, body: summary.body, status: 'preview', replace: true });
+	if (saved.saved) return saved;
+	const [row] = await db()`select id from board_outbox where dedupe_key = ${`daily-summary-preview:${chicagoToday(now)}`}`;
+	return { saved: false, id: row ? String(row.id) : '' };
+}
+
+/**
+ * The scheduled daily summary (board-daily-summary function): at most one per Central date, keyed
+ * `daily-summary:<YYYY-MM-DD>` in the outbox, so a second invocation (two UTC hours, a retry, two
+ * instances) finds the key taken and sends nothing. Skipped, and recorded, when nobody is on call or
+ * nothing happened in the last 24 hours. Sends only to the current on-call member.
+ */
+export async function runBoardDailySummary(options: BoardSendOptions = {}): Promise<{ status: string; id: string }> {
+	const now = options.now ?? new Date();
+	const summary = await composeBoardDailySummary(now);
+	const skip = !summary.toEmail ? 'no one on call' : !summary.count ? 'nothing in the last 24 hours' : '';
+	const saved = await saveOutbox({ kind: 'daily-summary', dedupeKey: `daily-summary:${chicagoToday(now)}`, toEmail: summary.toEmail, toName: summary.toName, subject: summary.subject, body: summary.body,
+		...(skip ? { status: 'skipped', error: skip } : {}) });
+	if (!saved.saved) return { status: 'already-done', id: '' };
+	return { status: skip ? 'skipped' : await deliverOutbox(saved.id, options), id: saved.id };
 }
 
 // ---- Board members ----
 
 /**
  * Add a board member (and, by default, Admin access). Makes a portal account when they have none,
- * like People's Add person, but sends nothing: the invite they would get is saved to the outbox.
+ * like People's Add person. Super admins only (as on People): board members get families' details. With Admin, the
+ * board invite is the one email they get (grantAccess notify:false skips the usual access email);
+ * it goes once per address.
  */
-export async function addBoardMember(input: { name: string; email: string; admin: boolean; by: string }): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+export async function addBoardMember(input: { name: string; email: string; admin: boolean; by: string; superAdmin: boolean }, options: BoardSendOptions = {}): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
 	await dbReady();
-	const email = input.email.trim().toLowerCase(), name = input.name.trim().slice(0, 120);
-	if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, error: 'Enter an email address like name@example.com.' };
+	const email = input.email.trim().toLowerCase(), name = oneLine(input.name, 120);
+	if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email)) return { ok: false, error: 'Enter an email address like name@example.com.' };
 	if (!name) return { ok: false, error: 'Enter their name.' };
+	// Board members receive families' details (interview requests, the daily summary): super admins choose them, as on People.
+	if (!input.superAdmin) return { ok: false, error: 'Only a super admin can add board members.' };
 	const [existing] = await db()`select id from board_members where email = ${email}`;
 	const id = existing ? String(existing.id) : randomUUID();
 	if (existing) await db()`update board_members set name = ${name} where id = ${id}`;
@@ -237,7 +384,7 @@ export async function addBoardMember(input: { name: string; email: string; admin
 		if (!granted.ok) return granted;
 		// A new account gets their name; an existing one keeps its own.
 		await db()`update families f set name = ${name} from family_emails e where e.email = ${email} and e.family_id = f.id and f.name = ''`;
-		await saveOutbox({
+		const invite = await saveOutbox({
 			kind: 'board-invite', dedupeKey: `board-invite:${email}`, toEmail: email, toName: name,
 			subject: 'You’re an admin on the TCA portal',
 			body: [
@@ -246,21 +393,23 @@ export async function addBoardMember(input: { name: string; email: string; admin
 				'You can see every family who has reached out, their requests and notes, and the board’s on-call schedule.', '',
 				`Sign in with this email (${email}) at ${portalOrigin()}. Use “Continue with Google” or we’ll email you a sign-in link.`, '',
 				`On-call schedule: ${portalOrigin()}/admin/board`,
-				'When it’s your week, you’ll get an email for each interview request. Call the family that day, then click Contacted on their record.',
+				'When it’s your week, you’ll get an email for each interview request and a short summary each morning at 7. Call the family that day, then click Contacted on their record.',
 			].join('\n'),
 		});
+		if (invite.saved) await deliverOutbox(invite.id, options);
 	}
 	return { ok: true, id };
 }
 
-/** Admin on or off for a board member, through People's own rule (no one removes their own admin). */
-export async function setBoardMemberAdmin(input: { id: string; on: boolean; by: string }): Promise<{ ok: true } | { ok: false; error: string }> {
+/** Admin on or off for a board member, through People's own rule (no one removes their own admin). Super admins only. */
+export async function setBoardMemberAdmin(input: { id: string; on: boolean; by: string; superAdmin: boolean }, options: BoardSendOptions = {}): Promise<{ ok: true } | { ok: false; error: string }> {
+	if (!input.superAdmin) return { ok: false, error: 'Only a super admin can change Admin access.' };
 	if (!uuid(input.id)) return { ok: false, error: 'That board member is gone. Reload and try again.' };
 	await dbReady();
 	const [member] = await db()`select email, name from board_members where id = ${input.id}`;
 	if (!member) return { ok: false, error: 'That board member is gone. Reload and try again.' };
 	if (input.on) {
-		const added = await addBoardMember({ name: String(member.name), email: String(member.email), admin: true, by: input.by });
+		const added = await addBoardMember({ name: String(member.name), email: String(member.email), admin: true, by: input.by, superAdmin: true }, options);
 		return added.ok ? { ok: true } : added;
 	}
 	return setPersonAccess({ email: String(member.email), role: 'admin', on: false, by: input.by });

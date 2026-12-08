@@ -28,6 +28,9 @@ export type StaffAlertKind = keyof typeof STAFF_ALERTS;
 
 export const DIRECT_EMAILS = {
 	'staff.digest': 'Incoming contacts digest',
+	'board.oncall-interview': 'Interview request (to the on-call board member)',
+	'board.daily-summary': 'Daily summary (to the on-call board member)',
+	'board.invite': 'Board invite (to a new board member)',
 	'announcement.preview': 'Announcement preview (to admins)',
 	'family.join-asked': 'Asked to join your family',
 	'family.join-invited': 'Invited to join a family',

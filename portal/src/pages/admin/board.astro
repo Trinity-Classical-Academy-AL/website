@@ -8,8 +8,8 @@ import { boardSchedule, saveRotationOrder, setOnCallOverride } from '@tca/school
 
 /**
  * The board's on-call rotation: an ordered list that rolls over each Monday (America/Chicago),
- * with a one-week swap per week. The on-call member gets the interview-request emails
- * (previews in Email preview; nothing is sent).
+ * with a one-week swap per week. The on-call member gets the interview-request emails and the
+ * 7 AM daily summary (see Emails).
  */
 export const prerender = false;
 const family = Astro.locals.family;
@@ -53,7 +53,7 @@ const week = (start: string) => `Week of ${new Date(`${start}T12:00:00Z`).toLoca
 					<div><dt>Next up</dt><dd>{who(next.member)} <span class="mute">· {week(next.weekStart)}</span></dd></div>
 					<div><dt>Rolls over</dt><dd>Mondays at 12:00 AM, Central time</dd></div>
 				</dl>
-				<p class="panel-b soft">The on-call member gets an email for each interview request and a short daily summary of other interest. Emails are previews for now: see <a href="/admin/board/outbox">Email preview</a>. Nothing is sent.</p>
+				<p class="panel-b soft">The on-call member gets an email for each interview request and a short summary at 7 AM Central of other interest from the last 24 hours. See <a href="/admin/board/outbox">Emails</a> for what was sent.</p>
 			</section>
 			<section class="panel">
 				<div class="panel-h"><h2 class="h2">Next 8 weeks</h2></div>

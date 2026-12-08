@@ -65,7 +65,7 @@ export async function upsertIncoming(input: IncomingInput, options: WriteOptions
   return {id,inserted:true};
  });
  // A new interview request (Formaloo webhook, catch-up sync): the on-call board member's email, after the commit
- // (the single connection is free again). Saved to the outbox only; keyed by inquiry id, so re-syncs add nothing.
+ // (the single connection is free again). Keyed by inquiry id and claimed before sending, so re-syncs send nothing; never throws.
  if (saved.inserted && input.contactType === 'interview') await notifyOnCallSafely(saved.id);
  return saved;
 }

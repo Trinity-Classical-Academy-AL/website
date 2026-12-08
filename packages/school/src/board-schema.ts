@@ -1,4 +1,4 @@
-// Board on-call rotation and its preview-only outbox. See board.ts and docs/board-rotation-design.md.
+// Board on-call rotation and its outbox (a log of every board email and whether it was sent). See board.ts and docs/board-rotation-design.md.
 // No imports: schema.ts reads this at load. Additive only: new tables, nothing changed or dropped.
 export const BOARD_SCHEMA_SQL = `
 create table if not exists board_members (
@@ -24,7 +24,13 @@ create table if not exists board_outbox (
   subject text not null,
   body_text text not null,
   related_id text not null default '',
-  status text not null default 'not-sent'
+  status text not null default 'queued'
 );
 create index if not exists board_outbox_created on board_outbox (created_at desc);
+-- Delivery log (additive). status: queued -> sending -> sent | failed; or skipped / logged (local, preview, kill switch) / preview.
+alter table board_outbox add column if not exists error text not null default '';
+alter table board_outbox add column if not exists sent_at timestamptz;
+alter table board_outbox add column if not exists provider_id text not null default '';
+alter table board_outbox add column if not exists claimed_at timestamptz;
+alter table board_outbox alter column status set default 'queued';
 `;

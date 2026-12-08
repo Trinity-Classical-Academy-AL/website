@@ -4,11 +4,12 @@ import Toast from '../../../components/ui/Toast.astro';
 import PortalLayout from '../../../layouts/PortalLayout.astro';
 import { runActions, toastFrom } from '../../../lib/actions.ts';
 import { csrfToken } from '../../../lib/security.ts';
-import { formatChicago, listOutbox, runBoardDailySummary } from '@tca/school';
+import { formatChicago, listOutbox, previewBoardDailySummary } from '@tca/school';
 
 /**
- * Email preview: every board email as it would be sent (to, subject, body). None of them
- * is sent; they are saved here only. "Preview today's summary" composes the daily summary now.
+ * Board emails: every board email (to, subject, body) and what happened to it: sent, failed,
+ * skipped (no one on call, nothing new, not a board member) or logged (local or preview site).
+ * "Preview today's summary" composes the daily summary now as a preview; it is never sent.
  */
 export const prerender = false;
 const family = Astro.locals.family;
@@ -17,7 +18,7 @@ const csrf = csrfToken(Astro.cookies, Astro.url.protocol === 'https:');
 const self = '/admin/board/outbox';
 const result = await runActions(Astro, {
 	summary: async () => {
-		const saved = await runBoardDailySummary();
+		const saved = await previewBoardDailySummary();
 		return { redirect: `${self}?email=${saved.id}&summary=1` };
 	},
 });
@@ -28,12 +29,17 @@ const all = await listOutbox();
 const emails = kind ? all.filter((email) => email.kind === kind) : all;
 const selected = emails.find((email) => email.id === Astro.url.searchParams.get('email')) ?? emails[0] ?? null;
 const href = (params: Record<string, string>) => `${self}?${new URLSearchParams(Object.entries({ kind, ...params }).filter(([, value]) => value))}`;
-const toast = toastFrom(Astro.url, { summary: 'Today’s summary composed. Not sent.' });
+const toast = toastFrom(Astro.url, { summary: 'Today’s summary composed as a preview. Not sent.' });
+const STATUS: Record<string, [string, string]> = {
+	sent: ['Sent', 'b-green'], failed: ['Failed', 'b-red'], skipped: ['Skipped', 'b-gray'], logged: ['Logged, not sent', 'b-gray'],
+	preview: ['Preview, not sent', 'b-gray'], queued: ['Queued', 'b-gold'], sending: ['Sending', 'b-gold'], 'not-sent': ['Not sent', 'b-gray'],
+};
+const status = (value: string) => STATUS[value] ?? [value, 'b-gray'];
 ---
 <PortalLayout title="Email preview — TCA Portal" current="/admin/board" roles={family.roles} name={family.name} email={family.email}>
 	<BoardHeader current="/admin/board/outbox" />
 	{toast && <Toast>{toast}</Toast>}
-	<p class="alert alert-ok board-note">Preview only. These emails are saved here and <strong>not sent</strong> to anyone.</p>
+	<p class="alert alert-ok board-note">Every board email is listed here with what happened to it. Board emails go only to board members: the on-call member (interview requests, the 7 AM summary) and new board members (their invite).</p>
 	<div class="tools board-tools">
 		<div class="board-filter">
 			<a class:list={['btn btn-sm', kind ? 'btn-g' : 'btn-s']} href={self}>All</a>
@@ -44,11 +50,13 @@ const toast = toastFrom(Astro.url, { summary: 'Today’s summary composed. Not s
 	<div class="dgrid board-grid">
 		<div class="dcol">
 			{selected && <section class="panel">
-				<div class="panel-h"><h2 class="h2">{KINDS[selected.kind] ?? selected.kind}</h2><span class="badge b-gray">Not sent</span></div>
+				<div class="panel-h"><h2 class="h2">{KINDS[selected.kind] ?? selected.kind}</h2><span class:list={['badge', status(selected.status)[1]]}>{status(selected.status)[0]}</span></div>
 				<dl class="panel-b kv">
 					<div><dt>To</dt><dd>{selected.toEmail ? `${selected.toName ? `${selected.toName} ` : ''}<${selected.toEmail}>` : 'No on-call member set'}</dd></div>
 					<div><dt>Subject</dt><dd><strong>{selected.subject}</strong></dd></div>
 					<div><dt>Composed</dt><dd>{formatChicago(selected.createdAt)}</dd></div>
+					{selected.sentAt && <div><dt>Sent</dt><dd>{formatChicago(selected.sentAt)}</dd></div>}
+					{selected.error && <div><dt>Note</dt><dd>{selected.error}</dd></div>}
 				</dl>
 				<pre class="panel-b board-body">{selected.body}</pre>
 			</section>}
@@ -59,7 +67,7 @@ const toast = toastFrom(Astro.url, { summary: 'Today’s summary composed. Not s
 				{emails.length === 0 ? <p class="panel-b mute">No board emails yet.</p> : <ul class="plist">{emails.map((email) => (
 					<li class:list={['board-item', selected?.id === email.id && 'board-on']}><a class="board-link" href={href({ email: email.id })}>
 						<strong>{email.subject}</strong>
-						<span class="mute small">{KINDS[email.kind] ?? email.kind} · {email.toName || email.toEmail || 'No recipient'} · {formatChicago(email.createdAt)}</span>
+						<span class="mute small">{status(email.status)[0]} · {KINDS[email.kind] ?? email.kind} · {email.toName || email.toEmail || 'No recipient'} · {formatChicago(email.createdAt)}</span>
 					</a></li>
 				))}</ul>}
 			</section>

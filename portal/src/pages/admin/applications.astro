@@ -180,14 +180,15 @@ const ENROLL_EMAILS = JSON.stringify({
 				) : hasApplicationForm ? <p class="mute small">It goes out when the family is approved.</p>
 					: <p class="dc-note">No full application form yet. <a href="/admin/forms?sheet=form">Create one</a> and set “Used for” to Full application; approved families get it right away.</p>}
 			</section>}
-			<section class="sh-sec">
+			{/* Staff notes and the pastoral reference are staff only: never rendered for Board (not just hidden). */}
+			{!readOnly && <section class="sh-sec">
 				<h3 class="sh-k">Interview notes</h3>
 				<form method="post" data-enhance data-success="Notes saved." class="app-notes"><input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="notes" /><input type="hidden" name="id" value={selected.id} />
 					<textarea class="inp" name="notes" rows="4" placeholder="Only staff see these.">{selected.notes}</textarea>
 					<button class="btn btn-s btn-sm" data-busy="Saving…">Save notes</button>
 				</form>
-			</section>
-			{reference && <section class="sh-sec">
+			</section>}
+			{reference && !readOnly && <section class="sh-sec">
 				<h3 class="sh-k">Pastoral reference</h3>
 				<form method="post" data-enhance data-success="Reference saved." class="app-ref"><input type="hidden" name="csrf" value={csrf} /><input type="hidden" name="action" value="reference" /><input type="hidden" name="id" value={selected.id} />
 					<div class="f2"><label class="field"><span class="lbl">Pastor</span><input class="inp" name="refName" value={reference.name} /></label><label class="field"><span class="lbl">Church</span><input class="inp" name="refChurch" value={reference.church} /></label></div>

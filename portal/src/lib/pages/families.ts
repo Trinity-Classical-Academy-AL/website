@@ -355,7 +355,7 @@ export async function loadFamilyDirectory(Astro: AstroGlobal, family: NonNullabl
 			}
 			return { redirect: closeUrl };
 		},
-	}));
+	}, '/admin/families'));
 	if ('redirect' in result) return Astro.redirect(result.redirect, result.status);
 
 	await syncApplications();

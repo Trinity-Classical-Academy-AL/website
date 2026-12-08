@@ -11,14 +11,22 @@ export type BoardRule = { verdict: BoardVerdict; actions?: readonly string[] };
 /** The only POST actions Board has: notes (their own, see mayChangeNote) and Contacted. No email is sent by any of them. */
 export const BOARD_ACTIONS = ['note', 'note-edit', 'note-delete', 'contacted-note', 'contacted'] as const;
 
+/**
+ * The background marker a family's mailto link posts when clicked (ContactEmail.astro, always to
+ * /admin/families): 'emailed' for an inquiry, 'email-account' for a family with an account. It records
+ * "Opened email" on their timeline; nothing is sent. Families list only.
+ */
+export const BOARD_EMAILED_ACTIONS = ['emailed', 'email-account'] as const;
+
 const read: BoardRule = { verdict: 'read' };
 const deny: BoardRule = { verdict: 'deny' };
 const notes: BoardRule = { verdict: 'action', actions: BOARD_ACTIONS };
+const notesAndEmailed: BoardRule = { verdict: 'action', actions: [...BOARD_ACTIONS, ...BOARD_EMAILED_ACTIONS] };
 
 /** Keyed by route pattern, as the file sits under portal/src/pages (index dropped, [param] one segment). */
 export const BOARD_ROUTES: Record<string, BoardRule> = {
 	'/admin': deny,
-	'/admin/families': notes,
+	'/admin/families': notesAndEmailed,
 	'/admin/families/[id]': notes,
 	'/admin/families/merge': deny,
 	'/admin/families/remove': deny,
@@ -89,8 +97,13 @@ export function boardAllows(input: { path: string; method: string; action?: stri
 	return !!input.action && (rule.actions ?? []).includes(input.action);
 }
 
-/** A page's POST handlers, cut down to Board's for a board-only person (the middleware already refused the rest). */
-export function boardActions<T extends Record<string, unknown>>(roles: readonly string[], handlers: T): T {
+/**
+ * A page's POST handlers, cut down to the ones its route allows Board (BOARD_ROUTES) for a board-only
+ * person (the middleware already refused the rest). `route` is the page's pattern, e.g. '/admin/families/[id]'.
+ */
+export function boardActions<T extends Record<string, unknown>>(roles: readonly string[], handlers: T, route: string): T {
 	if (!boardOnly(roles)) return handlers;
-	return Object.fromEntries(Object.entries(handlers).filter(([action]) => (BOARD_ACTIONS as readonly string[]).includes(action))) as T;
+	const rule = Object.hasOwn(BOARD_ROUTES, route) ? BOARD_ROUTES[route] : null;
+	const allowed: readonly string[] = rule?.verdict === 'action' ? rule.actions ?? [] : [];
+	return Object.fromEntries(Object.entries(handlers).filter(([action]) => allowed.includes(action))) as T;
 }

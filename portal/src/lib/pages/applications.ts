@@ -1,5 +1,5 @@
 import type { AstroGlobal } from 'astro';
-import { boardActions } from '../board-access.ts';
+import { boardActions, boardOnly } from '../board-access.ts';
 import { runActions } from '../actions.ts';
 import { csrfToken } from '../security.ts';
 import {
@@ -49,7 +49,7 @@ export async function loadApplications(Astro: AstroGlobal, staff: NonNullable<As
 			const outcome = await removeApplicationChild({ applicationId: String(form.get('id') ?? ''), childName: String(form.get('name') ?? '') });
 			return outcome.ok ? { redirect: Astro.url.pathname + Astro.url.search } : { error: outcome.error };
 		},
-	}));
+	}, '/admin/applications'));
 	if ('redirect' in result) return Astro.redirect(result.redirect, result.status);
 
 	await syncApplications();
@@ -74,7 +74,8 @@ export async function loadApplications(Astro: AstroGlobal, staff: NonNullable<As
 		return url.pathname + url.search;
 	};
 	const selected = all.find((app) => app.id === params.get('app')) ?? null;
-	const reference = selected ? await applicationReference(selected.id) : null;
+	// Board (read only) never gets the pastoral reference; the page doesn't render it either.
+	const reference = selected && !boardOnly(Astro.locals.roles ?? []) ? await applicationReference(selected.id) : null;
 	// Is there a published full application form? (Approved families get it.)
 	const hasApplicationForm = (await listAdminForms()).some((form) => form.purpose === 'application' && form.status === 'open');
 	// Seats by grade for the year(s) on screen: children enrolled, still in progress, and waiting for a seat.

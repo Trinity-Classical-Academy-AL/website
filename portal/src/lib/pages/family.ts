@@ -79,7 +79,7 @@ export async function loadFamily(Astro: AstroGlobal, family: NonNullable<AstroGl
 			}
 			return { redirect: self };
 		},
-	}));
+	}, '/admin/families/[id]'));
 	if ('redirect' in actionResult) return Astro.redirect(actionResult.redirect, actionResult.status);
 
 	const [students, emails, kids, tours, requests, accounts, inquiries, signups, householdName, activity] = await Promise.all([

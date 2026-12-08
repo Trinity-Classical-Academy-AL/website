@@ -3,9 +3,9 @@
 // Seeds its own fake people (example.com) and removes them after. Sends nothing.
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { parseHTML } from 'linkedom';
-import { db, dbReady, issueFamilySession, getFamily } from '@tca/school';
+import { db, dbReady, issueFamilySession, getFamily, hashPassword, schoolYearOf, shiftSchoolYear } from '@tca/school';
 import { BOARD_ROUTES } from '../../portal/src/lib/board-access.ts';
 
 const base = process.env.PORTAL_E2E_URL || 'http://127.0.0.1:4323';
@@ -123,7 +123,12 @@ test('board: direct posts outside notes and Contacted are refused (403) and chan
 		['/admin/board/outbox', { action: 'summary' }],
 		['/admin/board/members', { action: 'add', name: 'Evil', email: `evil-${stamp}@example.com` }],
 		['/admin/board/members', { action: 'switch', id: adminMemberId }],
+		['/admin/board/members', { action: 'add-board-role', id: adminMemberId }],
+		['/admin/board/members', { action: 'add-board-role-all' }],
 		['/admin/board/members', { action: 'remove', id: adminMemberId }],
+		// The emailed marker is Families-list only.
+		['/admin/applications', { action: 'emailed', id: subject.id }],
+		['/admin/inquiries', { action: 'email-account', id: subject.id }],
 		['/admin/people', { action: 'toggle', email: people.board.email, role: 'admin', on: 'yes' }],
 		['/admin/people', { action: 'add', email: `evil-${stamp}@example.com`, roles: 'admin' }],
 		['/admin/applications', { action: 'status', id: randomUUID(), status: 'accepted' }],
@@ -140,7 +145,43 @@ test('board: direct posts outside notes and Contacted are refused (403) and chan
 	assert.deepEqual([...(await sql`select roles from family_emails where email = ${people.board.email}`)[0].roles], ['board'], 'no role change');
 	assert.equal((await sql`select count(*)::int as n from board_members where email = ${`evil-${stamp}@example.com`}`)[0].n, 0);
 	assert.equal((await sql`select count(*)::int as n from board_members where id = ${adminMemberId}`)[0].n, 1);
-	assert.ok((await sql`select roles from family_emails where email = ${people.onboard.email}`)[0].roles.includes('admin'));
+	assert.deepEqual([...(await sql`select roles from family_emails where email = ${people.onboard.email}`)[0].roles].sort(), ['admin', 'staff']);
+});
+
+test('board: clicking a family’s email link records “Opened email” (the emailed marker on Families); nothing is sent', async () => {
+	const c = client('board');
+	const { csrf } = await c('/admin/families');
+	cleanup.push(async () => { await sql`delete from inquiry_activity where inquiry_id in (select id from inquiries where external_source = 'portal-account' and external_id = ${subject.id})`; await sql`delete from inquiries where external_source = 'portal-account' and external_id = ${subject.id}`; });
+	// An account family: email-account (what ContactEmail posts with data-contact-account).
+	const marked = await c('/admin/families', { csrf, action: 'email-account', id: subject.id });
+	assert.equal(marked.status, 302, `email-account should go through, got ${marked.status} ${marked.text.slice(0, 200)}`);
+	const [activity] = await sql`select a.kind, a.note, a.by from inquiry_activity a join inquiries i on i.id = a.inquiry_id where i.external_source = 'portal-account' and i.external_id = ${subject.id} and a.kind = 'emailed'`;
+	assert.deepEqual({ ...activity }, { kind: 'emailed', note: 'Opened email', by: people.board.email });
+	// An inquiry row: emailed. Through the middleware (not a 403); an unknown id is the page's own error.
+	const inquiry = await c('/admin/families', { csrf, action: 'emailed', id: randomUUID() });
+	assert.notEqual(inquiry.status, 403);
+	assert.ok(inquiry.text.includes('Contact not found.'));
+	const [{ id: inquiryId }] = await sql`select id from inquiries where external_source = 'portal-account' and external_id = ${subject.id}`;
+	assert.equal((await c('/admin/families', { csrf, action: 'emailed', id: inquiryId })).status, 302);
+	// Still refused on a family's own page, and nothing else new is allowed on Families.
+	assert.equal((await c(`/admin/families/${subject.id}`, { csrf, action: 'emailed', id: inquiryId })).status, 403);
+	assert.equal((await c('/admin/families', { csrf, action: 'mark-enrolled', family: subject.id })).status, 403);
+	assert.equal((await sql`select count(*)::int as n from email_log`)[0].n, emailsBefore, 'no email sent');
+});
+
+test('board: an application opens read only, and its staff notes and pastoral reference are not in the page at all', async () => {
+	const appId = randomUUID(), secret = `SECRET-NOTE-${stamp}`, refSecret = `SECRET-REF-${stamp}`;
+	await sql`insert into applications (id, family_id, school_year, status, child_name, staff_notes, reference) values (${appId}, ${subject.id}, ${shiftSchoolYear(schoolYearOf(), 1)}, 'interview', 'Kid Sample', ${secret}, ${sql.json({ name: 'Pastor Ref', church: 'Ref Church', email: 'pastor@example.com', phone: '', status: 'received', notes: refSecret })})`;
+	cleanup.push(async () => { await sql`delete from applications where id = ${appId}`; });
+	const admin = await client('admin')(`/admin/applications?app=${appId}&tab=upcoming`);
+	assert.ok(admin.html.includes(secret) && admin.html.includes(refSecret), 'admins see both (the test application is on the page)');
+	for (const tab of ['upcoming', 'current', 'past']) {
+		const page = await client('board')(`/admin/applications?app=${appId}&tab=${tab}`);
+		assert.equal(page.status, 200);
+		assert.ok(!page.html.includes(secret), `${tab}: no staff notes in the HTML`);
+		assert.ok(!page.html.includes(refSecret), `${tab}: no reference notes in the HTML`);
+		assert.ok(!page.html.includes('pastor@example.com'), `${tab}: no reference contact in the HTML`);
+	}
 });
 
 test('board: adds notes, edits and deletes only their own, and clicks Contacted', async () => {
@@ -173,21 +214,28 @@ test('board: adds notes, edits and deletes only their own, and clicks Contacted'
 	assert.match(note.note, /^Contacted by Avery Board on /);
 });
 
-test('admin (not super): rotation editing works; adding, switching and removing board members is refused', async () => {
+test('admin (not super): rotation editing works; adding, Add Board role and removing board members are refused; there is no switch', async () => {
 	const c = client('admin');
 	const page = await c('/admin/board/members');
 	assert.equal(page.status, 200);
 	assert.ok(!page.html.includes('Switch to Board'));
+	assert.ok(!page.html.includes('Add Board role'), 'no Add Board role buttons for a plain admin');
 	const csrf = page.csrf;
 	const add = await c('/admin/board/members', { csrf, action: 'add', name: 'Nope', email: `nope-${stamp}@example.com` });
 	assert.equal(add.status, 200);
 	assert.ok(add.text.includes('Only a super admin can add board members.'));
+	for (const data of [{ action: 'add-board-role', id: adminMemberId }, { action: 'add-board-role-all' }]) {
+		const refused = await c('/admin/board/members', { csrf, ...data });
+		assert.equal(refused.status, 200);
+		assert.ok(refused.text.includes('Only a super admin can give board members the Board role.'), data.action);
+	}
+	// The old switch action no longer exists: nothing happens.
 	const sw = await c('/admin/board/members', { csrf, action: 'switch', id: adminMemberId });
-	assert.ok(sw.text.includes('Only a super admin'));
+	assert.equal(sw.status, 200);
 	const rm = await c('/admin/board/members', { csrf, action: 'remove', id: boardMemberId });
 	assert.ok(rm.text.includes('Only a super admin'));
 	assert.equal((await sql`select count(*)::int as n from board_members where id in ${sql([boardMemberId, adminMemberId])}`)[0].n, 2);
-	assert.ok((await sql`select roles from family_emails where email = ${people.onboard.email}`)[0].roles.includes('admin'));
+	assert.deepEqual([...(await sql`select roles from family_emails where email = ${people.onboard.email}`)[0].roles].sort(), ['admin', 'staff'], 'unchanged');
 	// People (where any role is granted) stays super admin only.
 	const peoplePage = await c('/admin/people');
 	assert.equal(peoplePage.status, 302);
@@ -204,33 +252,128 @@ test('admin (not super): rotation editing works; adding, switching and removing 
 	if (rotation) await sql`update settings set value = ${sql.json(rotation.value)} where key = 'board_rotation'`; else await sql`delete from settings where key = 'board_rotation'`;
 });
 
-test('super admin: Add as board member grants Board and logs the invite; Switch to Board; never themselves', async () => {
+test('super admin: roles shown as chips; Add as board member and Add Board role only ever add; a posted switch does nothing; no email', async () => {
 	const c = client('super');
+	const roles = async (email) => [...(await sql`select roles from family_emails where email = ${email}`)[0].roles].sort();
+	const outboxCount = async () => (await sql`select count(*)::int as n from board_outbox where to_email like ${`%-${stamp}@example.com`}`)[0].n;
 	const page = await c('/admin/board/members');
 	assert.ok(page.text.includes('Add as board member'));
-	assert.ok(page.text.includes('Switch to Board'));
-	assert.ok(page.doc.querySelector('[data-confirm*="This removes their Admin access"]'));
+	assert.ok(!page.html.includes('Switch to Board'));
+	assert.equal(page.doc.querySelector('input[name="action"][value="switch"]'), null);
+	// Olly (Admin + Teacher, on the board, no Board yet): chips and an Add Board role button.
+	const row = [...page.doc.querySelectorAll('.plist li')].find((li) => li.textContent.includes(people.onboard.email));
+	assert.ok(row, 'Olly is listed');
+	assert.deepEqual([...row.querySelectorAll('.role-chips .badge')].map((chip) => chip.textContent.trim()), ['Teacher', 'Admin']);
+	assert.ok(row.querySelector(`input[name="action"][value="add-board-role"] ~ input[name="id"][value="${adminMemberId}"]`), 'Add Board role on their row');
+	// Avery (Board already): a Board chip and no button.
+	const averyRow = [...page.doc.querySelectorAll('.plist li')].find((li) => li.textContent.includes(people.board.email));
+	assert.deepEqual([...averyRow.querySelectorAll('.role-chips .badge')].map((chip) => chip.textContent.trim()), ['Board']);
+	assert.equal(averyRow.querySelector('input[name="action"][value="add-board-role"]'), null);
+	assert.ok(page.text.includes('Add Board role to everyone on the list'));
 	const csrf = page.csrf;
+	const outboxBefore = await outboxCount();
+
+	// A posted switch (the removed action): nothing happens, Admin stays.
+	const sw = await c('/admin/board/members', { csrf, action: 'switch', id: adminMemberId });
+	assert.equal(sw.status, 200);
+	assert.deepEqual(await roles(people.onboard.email), ['admin', 'staff']);
+
+	// Add Board role: adds Board, keeps Admin and Teacher; idempotent; no email.
+	assert.equal((await c('/admin/board/members', { csrf, action: 'add-board-role', id: adminMemberId })).status, 302);
+	assert.deepEqual(await roles(people.onboard.email), ['admin', 'board', 'staff']);
+	assert.equal((await c('/admin/board/members', { csrf, action: 'add-board-role', id: adminMemberId })).status, 302);
+	assert.deepEqual(await roles(people.onboard.email), ['admin', 'board', 'staff']);
+	// Board on an admin changes nothing for them: Admin pages still open.
+	people.onboard.cookie = issueFamilySession(people.onboard.id, people.onboard.email);
+	assert.equal((await client('onboard')('/admin/announcements')).status, 200);
+	assert.equal((await client('onboard')('/admin')).status, 200);
+
+	// Add as board member on an existing account (a super admin): Board added, Super admin kept.
+	assert.equal((await c('/admin/board/members', { csrf, action: 'add', name: 'Sasha Super', email: people.super.email })).status, 302);
+	assert.deepEqual(await roles(people.super.email), ['admin', 'board', 'super_admin']);
+	// Add as board member, a new person: Board only, one invite (logged, local).
 	const newEmail = `br-new-${stamp}@example.com`;
 	cleanup.push(async () => { await sql`delete from family_emails where email = ${newEmail}`; await sql`delete from families where email = ${newEmail}`; });
-	const added = await c('/admin/board/members', { csrf, action: 'add', name: 'Nico New', email: newEmail });
-	assert.equal(added.status, 302);
-	assert.deepEqual([...(await sql`select roles from family_emails where email = ${newEmail}`)[0].roles], ['board']);
+	assert.equal((await c('/admin/board/members', { csrf, action: 'add', name: 'Nico New', email: newEmail })).status, 302);
+	assert.deepEqual(await roles(newEmail), ['board']);
 	const [invite] = await sql`select subject, body_text, status from board_outbox where dedupe_key = ${`board-invite:${newEmail}`}`;
 	assert.equal(invite.status, 'logged', 'local: logged, not sent');
 	assert.match(invite.body_text, /with Board access/);
-	// Switch to Board for an admin on the board: Teacher stays, Admin goes.
-	assert.equal((await c('/admin/board/members', { csrf, action: 'switch', id: adminMemberId })).status, 302);
-	assert.deepEqual([...(await sql`select roles from family_emails where email = ${people.onboard.email}`)[0].roles].sort(), ['board', 'staff']);
-	// Themselves: refused, nothing changes.
-	const selfId = randomUUID();
-	await sql`insert into board_members (id, email, name) values (${selfId}, ${people.super.email}, 'Sasha Super')`;
-	const self = await c('/admin/board/members', { csrf, action: 'switch', id: selfId });
-	assert.equal(self.status, 200);
-	assert.ok(self.text.includes('You can’t remove your own admin access'));
-	assert.ok((await sql`select roles from family_emails where email = ${people.super.email}`)[0].roles.includes('admin'));
-	// The member who just switched now gets the Board limits.
-	people.onboard.cookie = issueFamilySession(people.onboard.id, people.onboard.email);
-	assert.equal((await client('onboard')('/admin/announcements')).status, 403);
+
+	// Everyone at once: the plain admin and the teacher get Board on top; no one loses anything; no account made for a member without one.
+	const lonely = `br-noaccount-${stamp}@example.com`, adminId2 = randomUUID(), lonelyId = randomUUID();
+	await sql`insert into board_members (id, email, name) values (${adminId2}, ${people.admin.email}, 'Alex Admin'), (${lonelyId}, ${lonely}, 'Lee Lonely')`;
+	const invitesBefore = await outboxCount();
+	const all = await c('/admin/board/members', { csrf, action: 'add-board-role-all' });
+	assert.equal(all.status, 302);
+	assert.match(all.location, /board-role-all=[1-9]\d*$/);
+	assert.deepEqual(await roles(people.admin.email), ['admin', 'board']);
+	assert.deepEqual(await roles(people.super.email), ['admin', 'board', 'super_admin']);
+	assert.deepEqual(await roles(people.onboard.email), ['admin', 'board', 'staff']);
+	assert.equal((await sql`select count(*)::int as n from family_emails where email = ${lonely}`)[0].n, 0);
+	assert.equal(await outboxCount(), invitesBefore, 'Add Board role queues no email');
+	const after = await c('/admin/board/members');
+	assert.ok(!after.text.includes('Add Board role to everyone on the list'), 'nothing left to add');
+	assert.ok(after.text.includes('No account'));
+	// The only board emails: the two board invites from Add as board member (Sasha's existing account, Nico's new one), once per address.
+	assert.equal(invitesBefore, outboxBefore + 2);
 	assert.equal((await sql`select count(*)::int as n from email_log`)[0].n, emailsBefore, 'no email sent');
+});
+
+// Real sign-in with a password: the landing page comes from the person's own access, not the household's legacy roles.
+async function passwordSignIn(email, password) {
+	const jar = new Map();
+	const keep = (response) => { for (const cookie of response.headers.getSetCookie()) { const [name, value] = cookie.split(';')[0].split('='); jar.set(name, value); } };
+	const cookie = () => [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
+	const form = await fetch(`${base}/password?email=${encodeURIComponent(email)}`, { redirect: 'manual' });
+	keep(form); await form.text();
+	const response = await fetch(`${base}/password?email=${encodeURIComponent(email)}`, { method: 'POST', redirect: 'manual', headers: { cookie: cookie(), 'x-forwarded-for': `10.9.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}` }, body: new URLSearchParams({ csrf: jar.get('tca_csrf'), password }) });
+	keep(response); await response.text();
+	return { status: response.status, path: response.headers.get('location') ? new URL(response.headers.get('location'), base).pathname : null, cookie: cookie() };
+}
+
+test('sign-in landing (password): board-only on Families, admin(+board) on Admin, teacher on Teacher, family at home, whatever the household’s legacy roles', async () => {
+	const password = `pw-${stamp}-long-enough`;
+	const hash = await hashPassword(password);
+	const cases = [
+		['land-board', ['prospect', 'admin'], ['board'], '/admin/families'],
+		['land-board-plain', ['prospect'], ['board'], '/admin/families'],
+		['land-adminboard', ['prospect'], ['admin', 'board'], '/admin'],
+		['land-super', ['prospect', 'admin'], ['admin', 'super_admin', 'board'], '/admin'],
+		['land-admin', ['prospect', 'admin'], ['admin'], '/admin'],
+		['land-admin-nolegacy', ['prospect'], ['admin'], '/admin'],
+		['land-teacher', ['prospect', 'staff'], ['staff'], '/staff'],
+		['land-spouse', ['prospect', 'admin'], [], '/home'],
+		['land-family', ['prospect'], [], '/home'],
+	];
+	for (const [key, household, roles, landing] of cases) {
+		const { id, email } = await person(key, key, roles);
+		await sql`update families set roles = ${household}, password_hash = ${hash}, email_verified_at = now() where id = ${id}`;
+		await sql`update family_emails set password_hash = ${hash} where email = ${email}`;
+		const signedIn = await passwordSignIn(email, password);
+		assert.equal(signedIn.status, 303, `${key}: ${signedIn.status}`);
+		assert.equal(signedIn.path, landing, key);
+		// And the page opens for them (no bounce to no-access).
+		const landed = await fetch(base + landing, { redirect: 'manual', headers: { cookie: signedIn.cookie } });
+		assert.equal(landed.status, 200, `${key}: ${landing} opens, got ${landed.status} ${landed.headers.get('location') ?? ''}`);
+		await landed.text();
+	}
+});
+
+test('sign-in landing (finish account setup): board-only on Families, admin on Admin', async () => {
+	for (const [key, roles, landing] of [['setup-board', ['board'], '/admin/families'], ['setup-admin', ['admin', 'board'], '/admin']]) {
+		const { id, email } = await person(key, '', roles);
+		await sql`update families set roles = ${['prospect', 'admin']} where id = ${id}`;
+		const token = randomBytes(32).toString('base64url');
+		await sql`insert into email_tokens (id, family_id, purpose, token_hash, expires_at, email, return_path) values (${randomUUID()}, ${id}, 'verify', ${createHash('sha256').update(token).digest('hex')}, now() + interval '1 hour', ${email}, '')`;
+		cleanup.push(async () => { await sql`delete from email_tokens where family_id = ${id}`; });
+		const form = await fetch(`${base}/setup?token=${encodeURIComponent(token)}`, { redirect: 'manual' });
+		const csrf = form.headers.getSetCookie().map((c) => c.split(';')[0].split('=')).find(([name]) => name === 'tca_csrf')?.[1];
+		await form.text();
+		assert.ok(csrf, `${key}: setup form`);
+		const done = await fetch(`${base}/setup`, { method: 'POST', redirect: 'manual', headers: { cookie: `tca_csrf=${csrf}` }, body: new URLSearchParams({ token, csrf, firstName: 'Pat', lastName: key, password: `pw-${stamp}-long-enough` }) });
+		await done.text();
+		assert.equal(done.status, 303, key);
+		assert.equal(new URL(done.headers.get('location'), base).pathname, landing, key);
+	}
 });

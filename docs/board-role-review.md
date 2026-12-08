@@ -1,4 +1,4 @@
-# Board role: review (Engineer / QA / Skeptic)
+# Board role: review (Engineer / QA / Skeptic / Cost)
 
 Scope: the `feat/board-role` diff, focused on privilege escalation by a Board-only session.
 Method: read the diff; an independent security pass that had only the code, not my
@@ -39,10 +39,11 @@ conclusions; live HTTP probes against a test portal on a disposable database
 - **Notes:** edit and delete look the note up by id plus its family or inquiry, and require
   author == session email unless the user is Admin (`mayChangeNote`). A forged `parent` or
   `source` doesn't help. Tested over HTTP with two Board users.
-- **Role grants:** People is super admin only (middleware, unchanged). Add, Switch and Remove on
-  Board members check `superAdmin` inside `@tca/school`, not only in the page. An admin who isn't
-  a super admin gets "Only a super admin…" (tested). Switch to Board refuses your own account
-  (checked across all of your sign-in emails) before changing anything.
+- **Role grants:** People is super admin only (middleware, unchanged). Add, Add Board role (one or
+  all) and Remove on Board members check `superAdmin === true` inside `@tca/school`, not only in the
+  page; `superAdmin` comes from the server-side session roles, never the request. An admin who isn't
+  a super admin gets "Only a super admin…" (tested over HTTP and in the unit tests, including
+  truthy non-boolean flags).
 - **Outside `/admin`:** nothing checks `'board'`. `/staff`, `/finance`, `/developer`, messages,
   `/api/badges` and documents gate on their own roles. Board adds none of them.
 - **Emails:** unchanged. The board send path still refuses any address that isn't on the board
@@ -53,5 +54,72 @@ conclusions; live HTTP probes against a test portal on a disposable database
 
 - `GET /admin/families/<junk id>` (for example `..%2fpeople`) returns a 500 for anyone who can
   open the family page. It leaks nothing and was there before this change.
-- A Board user's mailto click on Families still fires the background "emailed" marker POST. It
-  gets a 403 and the mail client still opens. See the open questions.
+
+## Dec 8 round: additive roles (Bryant's design changes)
+
+Changes reviewed: Switch to Board removed (button, page action, `switchBoardMemberToBoard`, tests,
+docs); Add as board member and the new Add Board role / Add Board role to everyone only ever add;
+role chips on Board members; sign-in landing from the person's own access (`signInLanding()` in
+password, setup, Google and the dev login); Board may post the mailto "emailed" marker on
+`/admin/families` only. Method: tests first for each change (seen failing, then passing); an
+independent reviewer that had only the code and the requirements; HTTP probes against a test portal
+on a disposable database (`tests/e2e/board-role.request.mjs`, 10 tests).
+
+### Engineer
+
+- No switch exists anywhere: a posted `action=switch` (super admin, admin or Board) changes nothing
+  (Board: 403; others: no handler). Tested over HTTP.
+- `addBoardRole` appends `board` only where it is missing (`array_append … where not ('board' =
+  any(roles))`), on every sign-in email of the person, never on a student's own sign-in row.
+  Concurrent clicks are safe: Postgres rechecks the `where` on the locked row. Idempotent (tested).
+- `boardActions()` is now per route (it reads `BOARD_ROUTES`), so the families list keeps the
+  emailed marker while the family page and Applications keep only what their rule lists (unknown
+  route: nothing).
+
+### QA (regressions)
+
+- Sign-in landing, tested over real password sign-in and account setup, plus a DB test of
+  `signInLanding()`: Board-only on Families (even when the household carries a legacy `admin`);
+  Admin, Admin + Board and Super admin + Board on Admin; Teacher on Teacher; family at home; enrolled
+  family on `/g`; a remembered page still wins. People whose household roles differ from their own:
+  an admin whose household lacks the legacy role now lands on Admin (before: family home), and a
+  spouse in a household with legacy `admin` but no access of their own lands at home (before: Admin,
+  which the middleware then sent to no-access). Both now match what the middleware already did for
+  `/`. Google can't be driven locally; it is covered by the source test and calls the same helper.
+  The old landing code fails both HTTP landing tests (checked by swapping the old pages back in).
+- Existing board members who are admins keep Admin and every Admin page after Board is added
+  (HTTP: `/admin`, `/admin/announcements` still 200).
+
+### Skeptic (found and fixed, tests first)
+
+1. **Application staff notes and the pastoral reference were in Board's HTML (Major, fixed).**
+   Phase A hid every form on Applications with CSS for Board, but the "Interview notes" textarea
+   (and the reference, with the pastor's email and phone and "what they said") was still rendered
+   into the page, so a board member could read it with View Source. Now neither section is rendered
+   for Board and the reference isn't loaded. HTTP test: the admin's page contains both, Board's page
+   (every tab) contains neither.
+2. **Removing one of two board entries of the same person took Board from both (Minor, fixed).**
+   Remove now keeps Board while another of their emails is still on the list.
+3. **A student's own sign-in could be added as a board member (Minor, fixed).** It got the invite and
+   a `board` role it could never use (student sign-ins only open their own pages), and the list showed
+   it as having an account. Now refused before anything is written; the list ignores student rows.
+4. **Role order (Nit, fixed).** Remove uses `array_remove`, keeping the other roles' order.
+5. Toast hardening: the "Board role added for N people" toast only shows digits from the URL.
+
+### Cost
+
+- One extra query per sign-in (`sessionAccess`, the same one the middleware runs on every request).
+- Add Board role to everyone: one small update per board member (six in prod). No email, no account.
+- No schema change, no startup code, no backfill.
+
+### Noted, left as is (by design or pre-existing)
+
+- Turning Board off on People removes the role but leaves them on the board list (and the rotation
+  and its emails). People is the super admin's full access editor; Board members is where the list is
+  managed. Intended.
+- The emailed marker on an account family creates its "portal-account" inquiry (if missing) and marks
+  it Contacted, as it already does for admins. Board was given exactly this action; nothing is sent.
+- Dev login only: it looks the family up by `families.email`, so a dev account whose family was merged
+  would land at home. Dev only; real sign-in resolves merges.
+- The meeting dev server (3510) currently fails to hydrate the password field (duplicate React from its
+  Vite cache, "Invalid hook call"); the same code hydrates on a fresh server. Not caused by this change.

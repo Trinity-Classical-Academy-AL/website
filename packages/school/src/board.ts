@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { db, dbReady } from './db.ts';
 import { portalOrigin, sendEmail } from './email.ts';
 import { isLocalDev } from './dev/local-guard.ts';
-import { grantAccess, personEmails, setPersonAccess } from './access.ts';
+import { grantAccess, personEmails, PERSON_ROLES, type PersonRole } from './access.ts';
 import { addDays, chicagoToday, formatChicago, formatLongDate } from './time.ts';
 import { incomingDetailsText, object } from './incoming/model.ts';
 import { inquiryDetailsText } from './interview.ts';
@@ -14,13 +14,14 @@ import { inquiryDetailsText } from './interview.ts';
  * America/Chicago. See docs/board-rotation-design.md.
  */
 
-export type BoardMember = { id: string; email: string; name: string; admin: boolean; superAdmin: boolean; board: boolean; hasAccount: boolean };
+/** roles: the person's access on their board email, in PERSON_ROLES order (shown as chips on Board members). */
+export type BoardMember = { id: string; email: string; name: string; roles: PersonRole[]; admin: boolean; superAdmin: boolean; board: boolean; hasAccount: boolean };
 export type BoardWeek = { weekStart: string; member: BoardMember | null; override: boolean };
 export type OutboxEmail = { id: string; createdAt: string; kind: string; toEmail: string; toName: string; subject: string; body: string; relatedId: string; status: string; error: string; sentAt: string };
 type Rotation = { order: string[]; anchor: string };
 
 const ROTATION_KEY = 'board_rotation';
-const uuid = (value: string) => /^[\da-f-]{36}$/i.test(value);
+const uuid = (value: string) => /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(value);
 const iso = (value: unknown) => value instanceof Date ? value.toISOString() : String(value || '');
 
 /** The Monday (America/Chicago) of the week holding `now`, as YYYY-MM-DD. */
@@ -46,10 +47,13 @@ export async function listBoardMembers(): Promise<BoardMember[]> {
 	await dbReady();
 	const rows = await db()`
 		select b.id, b.email, b.name, e.roles, e.email is not null as has_account
-		from board_members b left join family_emails e on e.email = b.email
+		from board_members b left join family_emails e on e.email = b.email and e.child_id is null
 		order by lower(coalesce(nullif(b.name, ''), b.email))`;
-	const has = (row: Record<string, unknown>, role: string) => Array.isArray(row.roles) && row.roles.includes(role);
-	return rows.map((row) => ({ id: String(row.id), email: String(row.email), name: String(row.name), admin: has(row, 'admin'), superAdmin: has(row, 'super_admin'), board: has(row, 'board'), hasAccount: Boolean(row.has_account) }));
+	return rows.map((row) => {
+		const held = new Set(Array.isArray(row.roles) ? row.roles.map(String) : []);
+		const roles = PERSON_ROLES.map((item) => item.value).filter((role) => held.has(role));
+		return { id: String(row.id), email: String(row.email), name: String(row.name), roles, admin: held.has('admin'), superAdmin: held.has('super_admin'), board: held.has('board'), hasAccount: Boolean(row.has_account) };
+	});
 }
 
 async function readRotation(): Promise<Rotation> {
@@ -365,8 +369,9 @@ export async function runBoardDailySummary(options: BoardSendOptions = {}): Prom
 
 /**
  * Add a board member with Board access (portal/src/lib/board-access.ts: families, notes, Contacted,
- * the schedule read only). Never Admin. Makes a portal account when they have none, like People's
- * Add person. Super admins only (as on People): board members get families' details. The board
+ * the schedule read only), ADDED to whatever access they already have: an existing account keeps
+ * Admin, Super admin, Teacher and the rest (roles add up; nothing is removed). A new person gets an
+ * account with Board only (never Admin), like People's Add person. Super admins only (as on People): board members get families' details. The board
  * invite is the one email they get (grantAccess notify:false skips the usual access email); it goes
  * once per address, through the board outbox (local mode logs it, never sends).
  */
@@ -376,7 +381,10 @@ export async function addBoardMember(input: { name: string; email: string; by: s
 	if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email)) return { ok: false, error: 'Enter an email address like name@example.com.' };
 	if (!name) return { ok: false, error: 'Enter their name.' };
 	// Board members receive families' details (interview requests, the daily summary): super admins choose them, as on People.
-	if (!input.superAdmin) return { ok: false, error: 'Only a super admin can add board members.' };
+	if (input.superAdmin !== true) return { ok: false, error: 'Only a super admin can add board members.' };
+	// A student's own sign-in never gets access (sessionAccess limits it to their pages): refuse before writing anything.
+	const [studentLogin] = await db()`select 1 from family_emails where email = ${email} and child_id is not null`;
+	if (studentLogin) return { ok: false, error: 'That email is a student’s own sign-in. Use the board member’s own email.' };
 	const [existing] = await db()`select id from board_members where email = ${email}`;
 	const id = existing ? String(existing.id) : randomUUID();
 	if (existing) await db()`update board_members set name = ${name} where id = ${id}`;
@@ -402,42 +410,57 @@ export async function addBoardMember(input: { name: string; email: string; by: s
 }
 
 /**
- * Switch to Board: a board member who has Admin (the earlier flow) gets Board and loses Admin. Other
- * access (Teacher, Finance…) stays. Super admins only; no one switches themselves (People's own-access
- * rule). A super admin is never switched (removing Admin would take Super admin with it): remove Super
- * admin on People first. The board list, rotation and on-call are untouched. No email.
+ * Add Board role: give a board member who already has a portal account the Board role, ON TOP of what
+ * they have. Roles add up (docs/board-role-design.md): Admin, Super admin, Teacher, Finance… all stay;
+ * nothing is ever removed. Every sign-in email of theirs gets it. Idempotent: someone who already has
+ * Board is left as is (added: false). Super admins only (superAdmin must be exactly true). No email,
+ * no account made (a member without one is added through Add as board member, which sends the invite).
+ * The board list, rotation and on-call are untouched.
  */
-export async function switchBoardMemberToBoard(input: { id: string; by: string; superAdmin: boolean }): Promise<{ ok: true } | { ok: false; error: string }> {
-	if (!input.superAdmin) return { ok: false, error: 'Only a super admin can change board members’ access.' };
+export async function addBoardRole(input: { id: string; by: string; superAdmin: boolean }): Promise<{ ok: true; added: boolean } | { ok: false; error: string }> {
+	if (input.superAdmin !== true) return { ok: false, error: 'Only a super admin can give board members the Board role.' };
 	if (!uuid(input.id)) return { ok: false, error: 'That board member is gone. Reload and try again.' };
 	await dbReady();
-	const [member] = await db()`select b.email, e.roles from board_members b left join family_emails e on e.email = b.email where b.id = ${input.id}`;
+	const [member] = await db()`select b.email, exists (select 1 from family_emails e where e.email = b.email and e.child_id is null) as has_account from board_members b where b.id = ${input.id}`;
 	if (!member) return { ok: false, error: 'That board member is gone. Reload and try again.' };
-	const email = String(member.email);
-	if (!(Array.isArray(member.roles) && member.roles.includes('admin'))) return { ok: false, error: 'They don’t have Admin access.' };
-	// Checked before any change, so a refused switch leaves everything as it was.
-	const emails = await personEmails(email);
-	if (emails.includes(input.by.trim().toLowerCase())) return { ok: false, error: 'You can’t remove your own admin access. Ask another super admin.' };
-	// Any of their sign-in emails: setPersonAccess changes them all.
-	const [superAdmin] = await db()`select 1 from family_emails where email in ${db()(emails)} and 'super_admin' = any(roles)`;
-	if (superAdmin) return { ok: false, error: 'Super admins keep their access. To switch them to Board, remove Super admin on the People page first.' };
-	const board = await setPersonAccess({ email, role: 'board', on: true, by: input.by });
-	if (!board.ok) return board;
-	return setPersonAccess({ email, role: 'admin', on: false, by: input.by });
+	if (!member.has_account) return { ok: false, error: 'They don’t have a portal account yet. Use Add as board member to make one (that sends their board invite).' };
+	const emails = await personEmails(String(member.email));
+	// Append only where it's missing: other roles keep their order, and a second click changes nothing.
+	const rows = await db()`update family_emails set roles = array_append(roles, 'board') where email in ${db()(emails)} and child_id is null and not ('board' = any(roles)) returning email`;
+	return { ok: true, added: rows.length > 0 };
+}
+
+/** Add Board role to everyone on the board list who has an account and lacks it. Additive and idempotent, no email. Super admins only. */
+export async function addBoardRoleToAll(input: { by: string; superAdmin: boolean }): Promise<{ ok: true; added: number; noAccount: number } | { ok: false; error: string }> {
+	if (input.superAdmin !== true) return { ok: false, error: 'Only a super admin can give board members the Board role.' };
+	await dbReady();
+	const members = await db()`select b.id, exists (select 1 from family_emails e where e.email = b.email and e.child_id is null) as has_account from board_members b order by b.created_at, b.id`;
+	let added = 0, noAccount = 0;
+	for (const member of members) {
+		if (!member.has_account) { noAccount += 1; continue; }
+		const outcome = await addBoardRole({ id: String(member.id), by: input.by, superAdmin: true });
+		if (outcome.ok && outcome.added) added += 1;
+	}
+	return { ok: true, added, noAccount };
 }
 
 /**
- * Off the board list and the rotation, and the Board role goes with it. Their portal account and any
- * other access (Admin included) stay. Super admins only.
+ * Off the board list and the rotation, and the Board role goes with it (unless they are still on the
+ * list under another of their sign-in emails). Their portal account and any other access (Admin
+ * included) stay. Super admins only.
  */
 export async function removeBoardMember(input: { id: string; by: string; superAdmin: boolean }): Promise<{ ok: true } | { ok: false; error: string }> {
-	if (!input.superAdmin) return { ok: false, error: 'Only a super admin can remove board members.' };
+	if (input.superAdmin !== true) return { ok: false, error: 'Only a super admin can remove board members.' };
 	if (!uuid(input.id)) return { ok: false, error: 'That board member is gone. Reload and try again.' };
 	await dbReady();
 	const [member] = await db()`delete from board_members where id = ${input.id} returning email`;
 	if (!member) return { ok: true };
 	const emails = await personEmails(String(member.email));
-	await db()`update family_emails set roles = array(select unnest(roles) except select 'board'::text) where email in ${db()(emails)} and 'board' = any(roles)`;
+	// Still on the board under another of their emails: they keep Board.
+	const [stillOn] = await db()`select 1 from board_members where email in ${db()(emails)}`;
+	if (stillOn) return { ok: true };
+	// Board only; every other role stays, in its order.
+	await db()`update family_emails set roles = array_remove(roles, 'board') where email in ${db()(emails)} and 'board' = any(roles)`;
 	return { ok: true };
 }
 
